@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 - Two changes to the same file within one second no longer overwrite the first backup.
+- `rolehop upgrade` says when the installed version is newer than the latest release, instead of calling the older release the latest version.
 
 ## [1.8.2] - 2026-12-17
 

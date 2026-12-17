@@ -135,7 +135,11 @@ def cmd_upgrade(args) -> int:
         _retry_hint()
         return 1
     current, latest = _parse(__version__), _parse(rel["version"])
-    if latest <= current and not args.force:
+    if latest < current and not args.force:  # installed from a branch, before its release
+        ui.echo("✓ " + _("rolehop {version} is newer than the latest release ({latest}). Nothing to upgrade.",
+                         version=__version__, latest=rel["version"]))
+        return 0
+    if latest == current and not args.force:
         ui.echo("✓ " + _("rolehop {version} is already the latest version ({tag}).", version=__version__, tag=rel["tag"]))
         return 0
     ui.echo(_("New version available: {latest} (installed: {current}). Release notes: {url}",

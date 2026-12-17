@@ -78,10 +78,20 @@ def test_parse_version():
 
 def test_already_latest(server, monkeypatch, capsys):
     base, calls = server
-    monkeypatch.setattr(upgrade, "__version__", "9.9.9")
+    monkeypatch.setattr(upgrade, "__version__", "1.4.0")
     publish(base, "v1.4.0")
     assert upgrade.cmd_upgrade(args()) == 0
     assert "already the latest" in capsys.readouterr().out and calls == []
+
+
+def test_newer_than_the_latest_release(server, monkeypatch, capsys):
+    """Installed from a branch before the release exists: say so, instead of calling an older tag the latest."""
+    base, calls = server
+    monkeypatch.setattr(upgrade, "__version__", "1.5.0")
+    publish(base, "v1.4.0")
+    assert upgrade.cmd_upgrade(args()) == 0
+    out = capsys.readouterr().out
+    assert "rolehop 1.5.0 is newer than the latest release (1.4.0)" in out and "already" not in out and calls == []
 
 
 def test_installs_the_verified_local_wheel(server, monkeypatch, capsys):
