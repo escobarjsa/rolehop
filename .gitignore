@@ -14,3 +14,16 @@ orgs.toml
 .coverage
 .coverage.*
 coverage.xml
+.mypy_cache/
+.cache/
+# Local AI agent files: not part of the project
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+GEMINI.md
+.mcp.json
+.codex/
+.gemini/
+.cursor/
+.kiro/
