@@ -1,0 +1,13 @@
+{
+  "AWS console page to go to (default: the console home)": "página do console da AWS para onde ir (padrão: o início)",
+  "Could not open a browser from here.": "Não foi possível abrir um navegador daqui.",
+  "Invalid destination: {url}": "Destino inválido: {url}",
+  "Opening {profile} in your browser": "Abrindo {profile} no seu navegador",
+  "open its source and switch roles there: {cmd}": "abra a origem e troque de função lá: {cmd}",
+  "open the AWS console of a profile in your browser": "abre o console da AWS de um perfil no seu navegador",
+  "open this link yourself: {url}": "abra você este link: {url}",
+  "print the link instead of opening it": "mostra o link em vez de abri-lo",
+  "profile to open (see `rolehop list`)": "perfil a abrir (veja `rolehop list`)",
+  "use an AWS console address that starts with {prefix}": "use um endereço do console da AWS que comece com {prefix}",
+  "{profile} is a chained role, and the access portal only opens your own roles.": "{profile} é uma função encadeada, e o portal de acesso só abre as suas próprias funções."
+}

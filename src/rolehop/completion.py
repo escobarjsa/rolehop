@@ -15,7 +15,8 @@ from rolehop.i18n import _
 # Positional completions per subcommand: kind passed to `rolehop _complete`.
 DYNAMIC = {
     "login": "orgs", "status": "orgs", "refresh": "orgs", "discover": "orgs",
-    "remove": "targets", "envrc": "profiles", "agent": "agents", "completion": "shells", "language": "languages",
+    "remove": "targets", "envrc": "profiles", "console": "profiles",
+    "agent": "agents", "completion": "shells", "language": "languages",
 }
 HIDDEN = {"hook", "_mark", "_which-org", "_complete"}
 

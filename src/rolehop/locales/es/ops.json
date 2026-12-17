@@ -116,6 +116,7 @@
   "rename or remove them, then run: {cmd}": "renómbralas o quítalas y luego ejecuta: {cmd}",
   "rolehop uninstall will remove:": "rolehop uninstall quitará:",
   "rolehop {version} is already the latest version ({tag}).": "rolehop {version} ya es la última versión ({tag}).",
+  "rolehop {version} is newer than the latest release ({latest}). Nothing to upgrade.": "rolehop {version} es más reciente que la última versión publicada ({latest}). No hay nada que actualizar.",
   "rules and hooks of these AI agents: {names}": "reglas y hooks de estos agentes de IA: {names}",
   "rules installed ({path})": "reglas instaladas ({path})",
   "run: {cmd}, then open a new terminal": "ejecuta: {cmd} y luego abre una terminal nueva",

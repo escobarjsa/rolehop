@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rolehop"
-version = "1.8.2"
+version = "1.9.0"
 description = "Auto-refreshing AWS IAM Identity Center profiles for many organizations, ready for humans and AI coding agents (Claude Code, Codex, Kiro, Gemini…)."
 readme = "README.md"
 license = "MIT"
@@ -38,7 +38,7 @@ Issues = "https://github.com/escobarjsa/rolehop/issues"
 Changelog = "https://github.com/escobarjsa/rolehop/blob/main/CHANGELOG.md"
 
 [project.scripts]
-rolehop = "rolehop.cli:main"
+rolehop = "rolehop.entry:main"
 awslogin = "rolehop.cli:awslogin_main"
 
 [dependency-groups]

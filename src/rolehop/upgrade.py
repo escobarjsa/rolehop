@@ -16,8 +16,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 from rolehop import __version__, ui
@@ -39,6 +37,7 @@ def _parse(version: str) -> tuple[int, ...]:
 
 
 def _get(url: str, accept: str = "application/octet-stream") -> bytes:
+    import urllib.request  # imported here: loading it would slow down every rolehop command
     ui.debug(f"GET {url}")
     req = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=60) as resp:
@@ -117,6 +116,7 @@ def _retry_hint() -> None:
 
 
 def cmd_upgrade(args) -> int:
+    import urllib.error
     try:
         rel = latest_release()
     except urllib.error.HTTPError as exc:
@@ -135,7 +135,11 @@ def cmd_upgrade(args) -> int:
         _retry_hint()
         return 1
     current, latest = _parse(__version__), _parse(rel["version"])
-    if latest <= current and not args.force:
+    if latest < current and not args.force:  # installed from a branch, before its release
+        ui.echo("✓ " + _("rolehop {version} is newer than the latest release ({latest}). Nothing to upgrade.",
+                         version=__version__, latest=rel["version"]))
+        return 0
+    if latest == current and not args.force:
         ui.echo("✓ " + _("rolehop {version} is already the latest version ({tag}).", version=__version__, tag=rel["tag"]))
         return 0
     ui.echo(_("New version available: {latest} (installed: {current}). Release notes: {url}",

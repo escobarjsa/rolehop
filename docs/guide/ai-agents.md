@@ -49,6 +49,8 @@ flowchart LR
 - It only reacts to commands that run an AWS program (`aws`, `terraform`, `tofu`, `terragrunt`, `cdk`, `sam`, `eksctl`, `kubectl`) or set `AWS_PROFILE=`. It sees through wrappers and runners such as `sudo`, `env`, `timeout`, `xargs`, `bash -c`, `uv run` or `npx`, and checks every line of a multi-line command. Commands that only mention AWS, like `grep aws notes.txt`, are ignored.
 - Programs that may or may not call AWS (`python`, `node`, `make`, `helm`, `pulumi`, `ansible`, shell scripts…) count only when they print one of the specific SSO expiry messages to `stderr` or as an error. Their success does not clear the blocked mark, because it proves nothing about the session.
 - On success it looks at `stderr` only, so CloudTrail logs or files that happen to contain `ExpiredToken` do not raise false alarms.
+- After a successful AWS command, if an estimated 30 minutes or less are left in the session, it tells the agent once per login: do what needs AWS first, and let the user know they can renew with `rolehop login <org> --force`. This needs a login made with rolehop 1.9.0 or later.
+- It runs after every shell command, so it loads only what it needs and does not start the full CLI.
 - A hook never breaks the agent session: any internal error exits silently.
 
 ## Claude Code permission rules

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import os
 import shutil
 from pathlib import Path
@@ -122,8 +121,7 @@ def ensure_shell_integration(dry_run: bool = False, home: Path | None = None, sh
         return msgs
     target.parent.mkdir(parents=True, exist_ok=True)
     if target.exists():
-        backup = target.with_name(f"{target.name}.bak-{dt.datetime.now():%Y%m%d-%H%M%S}")
-        shutil.copy2(target, backup)
+        backup = files.backup(target)
         msgs.append("✓ " + _("Backup: {path}", path=ui.short(backup)))
     files.atomic_write(target, new)
     if add_direnv:
@@ -169,8 +167,7 @@ def remove_shell_integration(home: Path | None = None) -> list[str]:
                 new = head.rstrip("\n") + ("\n" if head.strip() else "") + tail.lstrip("\n")
         if new == current:
             continue
-        backup = target.with_name(f"{target.name}.bak-{dt.datetime.now():%Y%m%d-%H%M%S}")
-        shutil.copy2(target, backup)
+        backup = files.backup(target)
         files.atomic_write(target, new)
         msgs.append("✓ " + _("{rc}: removed the block added by rolehop (backup: {backup})", rc=ui.short(rc),
                              backup=backup.name))

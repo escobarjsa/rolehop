@@ -53,12 +53,12 @@ Everything outside those markers is preserved byte for byte. Each write:
 1. validates `orgs.toml` completely;
 2. detects conflicts with your own sections;
 3. renders the new file and parses it as INI;
-4. writes a timestamped backup;
+4. writes a timestamped backup, and deletes old ones except the first and the latest five;
 5. writes atomically (temporary file, `fsync`, rename) with mode `0600`, following symlinks to their target.
 
 ## State
 
-Small, non-secret JSON files in `~/.local/state/rolehop/<org>.json` record the time of the last login (for the estimate) and whether a hook marked the organization as blocked. Writes are atomic and serialized with a lock (`.lock`), so several agents and `rolehop login` can update them at the same time. Nothing in there grants access to anything.
+Small, non-secret JSON files in `~/.local/state/rolehop/<org>.json` record the time of the last login and the session length (for the estimate), whether a hook marked the organization as blocked, and whether it already warned that the session is about to end. Writes are atomic and serialized with a lock (`.lock`), so several agents and `rolehop login` can update them at the same time. Nothing in there grants access to anything.
 
 ## Discovery
 

@@ -71,7 +71,7 @@ roles = ["admin"]
 | `sso_region` | yes | - | Region where IAM Identity Center is enabled. |
 | `region` | no | `sso_region` | Default region written to each profile. |
 | `login_flow` | no | `device` | `device` (device code, works anywhere) or `pkce` (browser on the same machine). |
-| `portal_session_hours` | no | `8` | Your portal session length. Used **only** to estimate remaining time. |
+| `portal_session_hours` | no | `8` | Your portal session length. Used **only** to estimate the remaining time and to warn when the session is about to end. The agent hook uses the value from your last login. |
 | `default_role` | no | - | Role alias used to choose the probe profile for `status`. |
 | `probe_profile` | no | - | Exact profile used to probe the session. Must exist in this org. |
 
