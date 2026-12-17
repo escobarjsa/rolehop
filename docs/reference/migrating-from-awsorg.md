@@ -6,13 +6,13 @@
 
 ```bash
 uv tool uninstall awsorg          # if you installed the old package
-uv tool install rolehop
+uv tool install https://github.com/escobarjsa/rolehop/releases/download/v1.8.2/rolehop-1.8.2-py3-none-any.whl
 rolehop setup
 ```
 
 !!! note "Old script install"
 
-    If you used the pre-package script kit, `awsorg` and `awslogin` live as plain files in `~/.local/bin`. Remove them first, or install with `uv tool install --force rolehop` so `awslogin` is replaced.
+    If you used the pre-package script kit, `awsorg` and `awslogin` live as plain files in `~/.local/bin`. Remove them first, or add `--force` to the install command so `awslogin` is replaced.
 
 ## What is migrated automatically
 

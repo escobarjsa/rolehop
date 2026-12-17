@@ -74,6 +74,7 @@
   "Your {path} has a problem: {error}": "Tu {path} tiene un problema: {error}",
   "[{org}] [org.roles] must be a table (alias = \"PermissionSet\").": "[{org}] [org.roles] debe ser una tabla (alias = \"PermissionSet\").",
   "[{org}] accounts and assume_roles must be arrays of tables.": "[{org}] accounts y assume_roles deben ser arreglos de tablas.",
+  "[{org}] default_role {value} is not a role of any account, ignored": "[{org}] default_role {value} no es un rol de ninguna cuenta, se ignora",
   "[{org}] duration_seconds must be an integer": "[{org}] duration_seconds debe ser un número entero",
   "[{org}] each [[org.assume_roles]] needs '{key}'.": "[{org}] cada [[org.assume_roles]] necesita '{key}'.",
   "[{org}] each account needs 'name' and 'id'.": "[{org}] cada cuenta necesita 'name' e 'id'.",
@@ -135,6 +136,7 @@
   "print an .envrc for direnv": "imprime un .envrc para direnv",
   "profile for the Terraform/Terragrunt remote state": "perfil para el estado remoto de Terraform/Terragrunt",
   "remove blocks for organizations no longer in orgs.toml": "quita los bloques de organizaciones que ya no están en orgs.toml",
+  "remove it from {path}, or check the spelling": "quítala de {path} o revisa cómo está escrita",
   "rename or remove them by hand (back up the file first), then run: {cmd}": "renómbralas o quítalas a mano (haz antes una copia de seguridad del archivo) y luego ejecuta: {cmd}",
   "renew the session first (full window from now)": "renueva primero la sesión (ventana completa desde ahora)",
   "roles {roles}": "roles {roles}",
@@ -175,5 +177,6 @@
   "{path} is already up to date. Profiles: {total}.": "{path} ya está al día. Perfiles: {total}.",
   "{path} is not valid TOML: {error}": "{path} no es un TOML válido: {error}",
   "{path} not found.": "No se encontró {path}.",
-  "{path} not found: setup will start the wizard to create it.": "No se encontró {path}: setup iniciará el asistente para crearlo."
+  "{path} not found: setup will start the wizard to create it.": "No se encontró {path}: setup iniciará el asistente para crearlo.",
+  "{where}: unknown key {key}, ignored": "{where}: clave desconocida {key}, se ignora"
 }

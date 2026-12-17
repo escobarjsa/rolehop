@@ -18,7 +18,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from rolehop import ui
+from rolehop import files, ui
 from rolehop.i18n import _
 from rolehop.shellrc import find_any_block, find_block
 
@@ -140,7 +140,7 @@ class Changes:
             backup = target.with_name(f"{target.name}.bak-{dt.datetime.now():%Y%m%d-%H%M%S}")
             shutil.copy2(target, backup)
             self._backed.add(target)
-        target.write_text(text, encoding="utf-8")
+        files.atomic_write(target, text)
         if backup is not None:
             self.lines.append("✓ " + _("{label}: updated {path} (backup: {backup})",
                                        label=label, path=shown, backup=backup.name))

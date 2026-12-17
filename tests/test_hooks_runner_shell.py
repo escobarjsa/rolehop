@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from rolehop import hooks, runner, shellrc
 from rolehop import session
 
@@ -110,3 +112,82 @@ def test_shellrc_fish_and_dry_run(tmp_path, monkeypatch):
     assert "[dry-run]" in msgs[0] and not (home / ".config/fish/config.fish").exists()
     shellrc.ensure_shell_integration(home=home, shell="fish")
     assert "fish_add_path" in (home / ".config/fish/config.fish").read_text()
+
+
+def failure(command, error=EXPIRED):
+    return {"hook_event_name": "PostToolUseFailure", "tool_name": "Bash", "tool_input": {"command": command},
+            "error": f"Exit code 255\n{error}"}
+
+
+@pytest.mark.parametrize("command", [
+    "sudo aws s3 ls",
+    "sudo -u deploy aws s3 ls",
+    "/usr/local/bin/aws s3 ls",
+    "env FOO=1 aws s3 ls",
+    'FOO="a b" aws s3 ls',
+    "timeout -s KILL 5m aws s3 sync . s3://b",
+    "bash -c 'aws s3 ls'",
+    'bash -lc "cd infra && terraform plan"',
+    "cd infra\naws s3 ls",
+    "terraform \\\n  plan",
+    "if true; then aws s3 ls; fi",
+    "for b in a b; do aws s3 ls $b; done",
+    "! aws s3 ls",
+    "{ aws s3 ls; }",
+    "echo `aws s3 ls`",
+    "cat ids | xargs -n 1 aws ec2 describe-instances --instance-ids",
+    "uv run terraform plan",
+    "uv run --group dev cdk deploy",
+    "npx cdk deploy",
+    "npx aws-cdk@2 deploy",
+    "pnpm exec cdk deploy",
+    "direnv exec . aws s3 ls",
+    "helm list",
+    "pulumi up",
+])
+def test_hook_recognizes_aws_commands(sample, capsys, command):
+    assert "rolehop login" in str(run_hook(capsys, failure(command)))
+
+
+@pytest.mark.parametrize("command", [
+    "grep -rn aws docs",
+    "cat aws.log",
+    "echo aws",
+    "man aws",
+    "which aws",
+    "command -v aws",
+    'git commit -m "fix: aws login"',
+    "sudo cat /var/log/aws.log",
+    "uv run pytest",
+    "",
+])
+def test_hook_ignores_commands_that_only_mention_aws(sample, capsys, command):
+    assert run_hook(capsys, failure(command)) == ""
+
+
+@pytest.mark.parametrize("command", ["python deploy.py", "uv run python3.12 -m jobs.sync", "node index.js", "make deploy",
+                                     "./deploy.sh", "bash scripts/deploy.sh"])
+def test_hook_detects_expiry_inside_scripts(sample, capsys, command):
+    """A boto3 script, a Makefile… can call AWS: only the unambiguous SSO messages count for them."""
+    assert "rolehop login" in str(run_hook(capsys, failure(command)))
+    assert run_hook(capsys, failure(command, "ExpiredTokenException: some other service")) == ""
+
+
+def test_script_output_on_stdout_is_not_an_expiry(sample, capsys):
+    assert run_hook(capsys, {"tool_name": "run_shell_command", "tool_input": {"command": "python report.py"},
+                             "tool_response": {"llmContent": f"log: {EXPIRED}"}}, fmt="gemini") == ""
+
+
+@pytest.mark.parametrize("command", ["python report.py", "helm lint chart"])
+def test_only_aws_commands_clear_the_mark(sample, capsys, monkeypatch, command):
+    """A script that succeeds proves nothing about the session."""
+    monkeypatch.setenv("AWS_PROFILE", "acme-prod-admin")
+    session.write_state("acme", blocked=True, blocked_at="2026-01-01T00:00:00+00:00")
+    run_hook(capsys, {"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {"command": command},
+                      "tool_response": {"stdout": "ok", "stderr": ""}})
+    assert session.read_state("acme")["blocked"] is True
+
+
+@pytest.mark.parametrize("command", ['AWS_PROFILE="acme-prod-admin" aws s3 ls', "aws s3 ls --profile 'acme-prod-admin'"])
+def test_hook_reads_quoted_profiles(sample, capsys, command):
+    assert "rolehop login acme" in str(run_hook(capsys, failure(command)))

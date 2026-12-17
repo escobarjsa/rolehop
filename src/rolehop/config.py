@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import datetime as dt
+import difflib
 import json
-import os
 import re
 import shutil
 import tomllib
 from pathlib import Path
 
-from rolehop import errors, paths, ui
+from rolehop import errors, files, paths, ui
 from rolehop.i18n import _
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -132,6 +132,52 @@ def load_orgs(path: Path | None = None) -> list[dict]:
     return orgs
 
 
+# Every key rolehop reads. Anything else is kept when the file is rewritten, and reported by lint().
+ORG_KEYS = ("name", "start_url", "sso_region", "region", "login_flow", "portal_session_hours", "default_role",
+            "probe_profile", "roles", "accounts", "assume_roles")
+ACCOUNT_KEYS = ("name", "id", "roles", "region")
+ASSUME_ROLE_KEYS = ("name", "role_arn", "source", "account", "external_id", "duration_seconds", "region")
+
+
+def lint(orgs: list[dict]) -> list[tuple[str, str]]:
+    """Likely mistakes in a valid orgs.toml, as (message, fix): unknown keys and a default_role no account has.
+
+    They are warnings, not errors, so a file that already worked with an older version keeps working.
+    """
+    shown = ui.short(paths.CONFIG_PATH)
+
+    def fix(value: str, known: list[str]) -> str:
+        close = difflib.get_close_matches(value, known, n=1)
+        return (_("Did you mean: {suggestion}?", suggestion=close[0]) if close
+                else _("remove it from {path}, or check the spelling", path=shown))
+
+    found: list[tuple[str, str]] = []
+
+    def check_keys(table: dict, known: tuple[str, ...], where: str) -> None:
+        for key in table:
+            if key not in known:
+                found.append((_("{where}: unknown key {key}, ignored", where=where, key=repr(key)), fix(key, list(known))))
+
+    try:
+        with paths.CONFIG_PATH.open("rb") as fh:
+            check_keys(tomllib.load(fh), ("org",), shown)
+    except (OSError, tomllib.TOMLDecodeError):
+        pass
+    for org in orgs:
+        name = org["name"]
+        check_keys(org, ORG_KEYS, f"[{name}]")
+        for acc in org["accounts"]:
+            check_keys(acc, ACCOUNT_KEYS, f"[{name}] {acc['name']}")
+        for ar in org["assume_roles"]:
+            check_keys(ar, ASSUME_ROLE_KEYS, f"[{name}] {ar['name']}")
+        roles = sorted({key for acc in org["accounts"] for key, _ps in role_pairs(org, acc)})
+        default = org.get("default_role")
+        if default and roles and default not in roles:
+            found.append((_("[{org}] default_role {value} is not a role of any account, ignored", org=name,
+                            value=repr(default)), fix(str(default), roles)))
+    return found
+
+
 def role_pairs(org: dict, acc: dict) -> list[tuple[str, str]]:
     """Return [(short_key, permission_set_name)] for an account."""
     pairs = []
@@ -221,9 +267,35 @@ def short_account_name(account_name: str, org: str) -> str:
     return s
 
 
+def _toml_value(value: object) -> str:
+    """Serialize any value tomllib can return (tables as inline tables)."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, (dt.datetime, dt.date, dt.time)):
+        return value.isoformat()
+    if isinstance(value, list):
+        return "[" + ", ".join(map(_toml_value, value)) + "]"
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{_toml_key(k)} = {_toml_value(v)}" for k, v in value.items()) + "}"
+    raise TypeError(f"not a TOML value: {value!r}")
+
+
+def _toml_key(key: str) -> str:
+    return key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else _toml_value(key)
+
+
+def _unknown(table: dict, known: tuple[str, ...]) -> list[str]:
+    """Lines for the keys rolehop does not use, so rewriting the file never loses them."""
+    return [f"{_toml_key(k)} = {_toml_value(v)}" for k, v in table.items() if k not in known]
+
+
 def toml_dump(orgs: list[dict]) -> str:
     """Serialize orgs to orgs.toml text."""
-    q = json.dumps
+    q = _toml_value
     lines = ["# orgs.toml - AWS IAM Identity Center organizations for rolehop.",
              "# Generated/updated by `rolehop init`. You can edit it by hand; then run `rolehop sync`.",
              "# Documentation: https://github.com/escobarjsa/rolehop", ""]
@@ -236,17 +308,19 @@ def toml_dump(orgs: list[dict]) -> str:
             lines.append(f"default_role = {q(org['default_role'])}")
         if org.get("probe_profile"):
             lines.append(f"probe_profile = {q(org['probe_profile'])}")
+        lines += _unknown(org, ORG_KEYS)
         lines += ["", "[org.roles]"] + [f"{k} = {q(v)}" for k, v in org.get("roles", {}).items()] + [""]
         for acc in org.get("accounts", []):
             lines += ["[[org.accounts]]", f"name = {q(acc['name'])}", f"id = {q(str(acc['id']))}",
                       f"roles = {q(list(acc['roles']))}"]
             if acc.get("region"):
                 lines.append(f"region = {q(acc['region'])}")
+            lines += _unknown(acc, ACCOUNT_KEYS)
             lines.append("")
         for ar in org.get("assume_roles", []):
             lines.append("[[org.assume_roles]]")
             for k, v in ar.items():
-                lines.append(f"{k} = {v if isinstance(v, int) else q(str(v))}")
+                lines.append(f"{_toml_key(k)} = {q(v)}")
             lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
@@ -259,10 +333,7 @@ def write_orgs(orgs: list[dict]) -> None:
         backup = paths.CONFIG_PATH.with_name(f"{paths.CONFIG_PATH.name}.bak-{dt.datetime.now():%Y%m%d-%H%M%S}")
         shutil.copy2(paths.CONFIG_PATH, backup)
         ui.echo("  ✓ " + _("Backup: {path}", path=ui.short(backup)))
-    tmp = paths.CONFIG_PATH.with_name(paths.CONFIG_PATH.name + ".tmp")
-    tmp.write_text(text)
-    os.chmod(tmp, 0o600)
-    tmp.replace(paths.CONFIG_PATH)
+    files.atomic_write(paths.CONFIG_PATH, text, mode=0o600)
     ui.echo("  ✓ " + _("Saved {path}", path=ui.short(paths.CONFIG_PATH)))
 
 

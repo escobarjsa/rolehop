@@ -74,6 +74,7 @@
   "Your {path} has a problem: {error}": "Seu {path} tem um problema: {error}",
   "[{org}] [org.roles] must be a table (alias = \"PermissionSet\").": "[{org}] [org.roles] deve ser uma tabela (alias = \"PermissionSet\").",
   "[{org}] accounts and assume_roles must be arrays of tables.": "[{org}] accounts e assume_roles devem ser arrays de tabelas.",
+  "[{org}] default_role {value} is not a role of any account, ignored": "[{org}] default_role {value} não é uma função de nenhuma conta, ignorado",
   "[{org}] duration_seconds must be an integer": "[{org}] duration_seconds deve ser um número inteiro",
   "[{org}] each [[org.assume_roles]] needs '{key}'.": "[{org}] cada [[org.assume_roles]] precisa de '{key}'.",
   "[{org}] each account needs 'name' and 'id'.": "[{org}] cada conta precisa de 'name' e 'id'.",
@@ -135,6 +136,7 @@
   "print an .envrc for direnv": "imprime um .envrc para o direnv",
   "profile for the Terraform/Terragrunt remote state": "perfil para o estado remoto do Terraform/Terragrunt",
   "remove blocks for organizations no longer in orgs.toml": "remove os blocos de organizações que não estão mais no orgs.toml",
+  "remove it from {path}, or check the spelling": "remova-a de {path} ou confira a grafia",
   "rename or remove them by hand (back up the file first), then run: {cmd}": "renomeie-as ou remova-as manualmente (faça antes um backup do arquivo) e depois execute: {cmd}",
   "renew the session first (full window from now)": "renova a sessão primeiro (janela completa a partir de agora)",
   "roles {roles}": "funções {roles}",
@@ -175,5 +177,6 @@
   "{path} is already up to date. Profiles: {total}.": "{path} já está atualizado. Perfis: {total}.",
   "{path} is not valid TOML: {error}": "{path} não é um TOML válido: {error}",
   "{path} not found.": "{path} não encontrado.",
-  "{path} not found: setup will start the wizard to create it.": "{path} não foi encontrado: o setup vai iniciar o assistente para criá-lo."
+  "{path} not found: setup will start the wizard to create it.": "{path} não foi encontrado: o setup vai iniciar o assistente para criá-lo.",
+  "{where}: unknown key {key}, ignored": "{where}: chave desconhecida {key}, ignorada"
 }

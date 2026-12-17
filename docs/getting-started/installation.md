@@ -11,35 +11,31 @@
 
 ## Install the package
 
+Every [release](https://github.com/escobarjsa/rolehop/releases) attaches a ready-to-install wheel.
+
 === "uv (recommended)"
 
     ```bash
-    uv tool install rolehop
+    uv tool install https://github.com/escobarjsa/rolehop/releases/download/v1.8.2/rolehop-1.8.2-py3-none-any.whl
     ```
 
 === "pipx"
 
     ```bash
-    pipx install rolehop
+    pipx install https://github.com/escobarjsa/rolehop/releases/download/v1.8.2/rolehop-1.8.2-py3-none-any.whl
     ```
 
-=== "From GitHub"
+=== "From git"
 
     ```bash
     uv tool install git+https://github.com/escobarjsa/rolehop
     # or pin a release
-    uv tool install git+https://github.com/escobarjsa/rolehop@v1.8.1
+    uv tool install git+https://github.com/escobarjsa/rolehop@v1.8.2
     ```
 
-=== "From a GitHub Release"
+!!! warning "rolehop is not on PyPI yet"
 
-    Every release attaches a ready-to-install wheel. No git needed:
-
-    ```bash
-    uv tool install https://github.com/escobarjsa/rolehop/releases/download/v1.8.1/rolehop-1.8.1-py3-none-any.whl
-    ```
-
-    See all versions on the [Releases page](https://github.com/escobarjsa/rolehop/releases).
+    Install it only from this repository. `uv tool install rolehop` and `pipx install rolehop` look the name up on PyPI, where a package called `rolehop` would not be this project.
 
 This installs two commands:
 
@@ -114,7 +110,7 @@ rolehop upgrade             # install it, with the same installer you used
 `rolehop upgrade` reads the latest [GitHub Release](https://github.com/escobarjsa/rolehop/releases), verifies the wheel's SHA-256 and reinstalls from the verified file. Your configuration and profiles are untouched. Versions older than 1.4.0 do not have this command; upgrade them once by hand:
 
 ```bash
-uv tool install --force https://github.com/escobarjsa/rolehop/releases/download/v1.8.1/rolehop-1.8.1-py3-none-any.whl
+uv tool install --force https://github.com/escobarjsa/rolehop/releases/download/v1.8.2/rolehop-1.8.2-py3-none-any.whl
 ```
 
 ## Verify a release
@@ -123,7 +119,7 @@ Every release ships a `SHA256SUMS` file and a signed [build provenance attestati
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing
-gh attestation verify rolehop-1.8.1-py3-none-any.whl --repo escobarjsa/rolehop
+gh attestation verify rolehop-1.8.2-py3-none-any.whl --repo escobarjsa/rolehop
 ```
 
 ## Uninstall

@@ -3,6 +3,21 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.2] - 2026-12-17
+
+### Security
+- The documentation and `rolehop doctor` no longer suggest `uv tool install rolehop`. rolehop is not on PyPI yet, so the command failed, and anyone could have published a package with that name. Install from the GitHub release; `doctor` now suggests `rolehop upgrade --force`, which verifies the checksum.
+
+### Fixed
+- The session-expired hook missed AWS commands behind `sudo`, `env`, `xargs`, `bash -c`, `uv run`, `npx` and similar, with a full path (`/usr/local/bin/aws`), after `then`, `do` or `!`, or on the second line of a multi-line command. It also reads quoted profiles (`AWS_PROFILE="acme-prod-admin"`).
+- Hooks and `rolehop login` writing the state of the same organization at once could lose the time of the last login, which `rolehop run --max` needs. Writes are now atomic and serialized.
+- An interrupted write can no longer leave `~/.claude/settings.json`, other agent files or your shell rc half-written.
+- Rewriting `orgs.toml` (`init`, `refresh`, `remove`) keeps it as a symlink if it was one, and keeps keys rolehop does not know inside organizations, accounts and assumed roles.
+
+### Changed
+- `rolehop sync` and `rolehop doctor` warn about unknown keys in `orgs.toml`, with a suggestion, and about a `default_role` that no account has. Both were silently ignored.
+- The hook also detects expired sessions in scripts and tools that may call AWS (`python`, `node`, `make`, `helm`, `pulumi`…), only from the specific SSO messages.
+
 ## [1.8.1] - 2026-11-24
 
 ### Fixed
