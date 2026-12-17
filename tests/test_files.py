@@ -142,3 +142,64 @@ def test_damaged_state_is_ignored(env):
     assert session.read_state("acme") == {}
     session.write_state("acme", blocked=True)
     assert session.read_state("acme") == {"blocked": True}
+
+
+# --------------------------------------------------------------------------- backups
+def test_backup_copies_the_content_and_permissions(tmp_path):
+    target = tmp_path / "config"
+    target.write_text("mine")
+    target.chmod(0o600)
+    copy = files.backup(target)
+    assert copy.read_text() == "mine" and copy.stat().st_mode & 0o777 == 0o600
+    assert copy.parent == tmp_path and copy.name.startswith("config.bak-")
+
+
+def test_backups_keep_the_original_and_the_latest_five(tmp_path):
+    """The first backup is the file as it was before rolehop touched it: the one nobody can recreate."""
+    target = tmp_path / "config"
+    target.write_text("now")
+    for day in range(10, 20):
+        (tmp_path / f"config.bak-202601{day}-120000").write_text(str(day))
+    new = files.backup(target)
+    left = sorted(p.name for p in tmp_path.glob("config.bak-*"))
+    assert left == ["config.bak-20260110-120000", *(f"config.bak-202601{d}-120000" for d in range(16, 20)), new.name]
+
+
+def test_backups_never_delete_files_rolehop_did_not_name(tmp_path):
+    target = tmp_path / "config"
+    target.write_text("now")
+    mine = ["config.bak-before-migration", "config.bak-2026", "config.bak", "other.bak-20260101-120000"]
+    for name in mine:
+        (tmp_path / name).write_text("keep")
+    for day in range(10, 20):
+        (tmp_path / f"config.bak-202601{day}-120000").write_text("x")
+    files.backup(target)
+    assert all((tmp_path / name).exists() for name in mine)
+
+
+def test_two_backups_in_the_same_second_keep_the_older_content(tmp_path, monkeypatch):
+    target = tmp_path / "config"
+    monkeypatch.setattr(files, "_stamp", lambda: "20260101-120000")
+    target.write_text("original")
+    first = files.backup(target)
+    target.write_text("changed")
+    assert files.backup(target) == first and first.read_text() == "original"
+
+
+@pytest.mark.parametrize("what", ["aws-config", "orgs.toml", "agent", "shell"])
+def test_every_writer_limits_its_backups(sample, tmp_path, what):
+    cli, p = sample
+    target = {"aws-config": p.aws, "orgs.toml": p.orgs, "agent": tmp_path / "AGENTS.md", "shell": p.home / ".zshrc"}[what]
+    if not target.exists():
+        target.write_text("# mine\n")
+    for day in range(10, 20):
+        target.with_name(f"{target.name}.bak-202601{day}-120000").write_text("x")
+    if what == "aws-config":
+        assert cli.main(["sync", "--quiet"]) == 0
+    elif what == "orgs.toml":
+        config.write_orgs(config.load_orgs())
+    elif what == "agent":
+        agents.Changes(False).write(target, "new", "rules")
+    else:
+        shellrc.ensure_shell_integration(home=p.home, shell="zsh")
+    assert len(list(target.parent.glob(f"{target.name}.bak-*"))) == files.KEEP_BACKUPS + 1

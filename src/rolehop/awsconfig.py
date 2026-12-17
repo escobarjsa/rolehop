@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import os
 import re
-import shutil
 
 from rolehop import config, errors, files, paths, ui
 from rolehop.i18n import _
@@ -172,8 +170,7 @@ def write_aws_config(text: str, indent: str = "") -> None:
     target = paths.AWS_CONFIG.resolve() if paths.AWS_CONFIG.is_symlink() else paths.AWS_CONFIG
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if target.exists():
-        backup = target.with_name(f"{target.name}.bak-{dt.datetime.now():%Y%m%d-%H%M%S}")
-        shutil.copy2(target, backup)
+        backup = files.backup(target)
         os.chmod(backup, 0o600)
         ui.echo(indent + "✓ " + _("Backup: {path}", path=ui.short(backup)))
     ui.debug(f"writing {target} atomically (mode 0600)")

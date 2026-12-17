@@ -16,8 +16,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 from rolehop import __version__, ui
@@ -39,6 +37,7 @@ def _parse(version: str) -> tuple[int, ...]:
 
 
 def _get(url: str, accept: str = "application/octet-stream") -> bytes:
+    import urllib.request  # imported here: loading it would slow down every rolehop command
     ui.debug(f"GET {url}")
     req = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=60) as resp:
@@ -117,6 +116,7 @@ def _retry_hint() -> None:
 
 
 def cmd_upgrade(args) -> int:
+    import urllib.error
     try:
         rel = latest_release()
     except urllib.error.HTTPError as exc:

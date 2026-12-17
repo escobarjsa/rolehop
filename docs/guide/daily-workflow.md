@@ -8,6 +8,7 @@
 | See every profile | `rolehop list` |
 | See session status per organization | `rolehop status` |
 | Use a profile | `AWS_PROFILE=acme-prod-admin aws s3 ls` |
+| Open the AWS console of a profile | `rolehop console acme-prod-admin` |
 | Log in to one organization | `rolehop login acme` |
 | Renew now, even with a live session | `rolehop login --force` |
 | Before leaving an agent working | `rolehop run --login --max 6h` |
@@ -41,6 +42,16 @@ rolehop status --json   # for scripts and agents
 !!! warning "The remaining time is an estimate"
 
     AWS does not expose when a portal session ends. `rolehop` estimates it from the time of your last `rolehop login` and `portal_session_hours` in `orgs.toml`.
+
+When an estimated 30 minutes or less are left, `status` shows a warning with the command that renews the session. If an AI agent is working, its hook tells it too, once per login, so it can finish what needs AWS and let you know before anything fails:
+
+```console
+$ rolehop status
+! acme  active, ends soon · ~0h25m left (estimated) · account 111111111111
+        → to renew it now, run: rolehop login acme --force
+```
+
+If the warning comes too early or too late, set `portal_session_hours` to your organization's real session length.
 
 ## When the session ends
 

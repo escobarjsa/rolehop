@@ -37,7 +37,7 @@ With `rolehop`, one `rolehop login` per organization unlocks every account and r
 Requires Python 3.11+ and AWS CLI v2 (2.22+). Linux, WSL or macOS.
 
 ```bash
-uv tool install https://github.com/escobarjsa/rolehop/releases/download/v1.8.2/rolehop-1.8.2-py3-none-any.whl
+uv tool install https://github.com/escobarjsa/rolehop/releases/download/v1.9.0/rolehop-1.9.0-py3-none-any.whl
 rolehop setup
 ```
 
@@ -56,6 +56,7 @@ rolehop login                                   # start the day
 rolehop status                             # session per organization
 rolehop list                               # profile catalog
 AWS_PROFILE=acme-prod-admin aws s3 ls      # use a profile
+rolehop console acme-prod-admin            # open its AWS console in your browser
 rolehop run --login --max 6h               # before leaving an agent working
 rolehop refresh --prune                    # your permissions changed
 rolehop remove acme-prod                   # drop a profile, an account or an org

@@ -13,6 +13,7 @@
   "See the commands with: {cmd}": "Veja os comandos com: {cmd}",
   "access denied for {profile} (was the role revoked?)": "acesso negado para {profile} (a função foi revogada?)",
   "active · {left} · account {account}": "ativa · {left} · conta {account}",
+  "active, ends soon · {left} · account {account}": "ativa, termina em breve · {left} · conta {account}",
   "could not reach AWS ({reason})": "não foi possível contatar a AWS ({reason})",
   "default": "padrão",
   "disable colors (also NO_COLOR=1)": "desativa as cores (também NO_COLOR=1)",

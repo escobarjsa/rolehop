@@ -156,6 +156,7 @@
   "start even if the remaining time can't be estimated": "empieza aunque no se pueda estimar el tiempo restante",
   "the access portal returned no accounts": "el portal de acceso no devolvió ninguna cuenta",
   "to remove them, run: {cmd}": "para quitarlos, ejecuta: {cmd}",
+  "to renew it now, run: {cmd}": "para renovarla ahora, ejecuta: {cmd}",
   "try again, or check the setup with: {cmd}": "inténtalo de nuevo o revisa la instalación con: {cmd}",
   "use letters, digits and _, not starting with a digit (e.g. {example})": "usa letras, dígitos y _, sin empezar por un dígito (p. ej. {example})",
   "use lowercase letters, digits, - or _": "usa minúsculas, dígitos, - o _",

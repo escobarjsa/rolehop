@@ -1,10 +1,10 @@
 # CLI reference
 
 ```text
-rolehop [-h] [--version] [-v] [--lang {en,es,pt}] [--no-color] {setup,init,sync,login,status,list,refresh,remove,run,agent,envrc,discover,doctor,language,upgrade,completion,uninstall} ...
+rolehop [-h] [--version] [-v] [--lang {en,es,pt}] [--no-color] {setup,init,sync,login,status,list,console,refresh,remove,run,agent,envrc,discover,doctor,language,upgrade,completion,uninstall} ...
 ```
 
-Every command that modifies files makes a timestamped backup (`<file>.bak-YYYYmmdd-HHMMSS`) first, and most accept `--dry-run`.
+Every command that modifies files makes a timestamped backup (`<file>.bak-YYYYmmdd-HHMMSS`) first, and most accept `--dry-run`. For each file, rolehop keeps the first backup (the file as it was before rolehop changed it) and the latest five, and deletes the ones in between.
 
 Global options:
 
@@ -71,7 +71,7 @@ awslogin      [--device] [--force] [ORG ...]
 
 ## `rolehop status`
 
-Session status per organization, with the estimated time left. Each problem is followed by the command that fixes it: `rolehop sync` when the organization's profiles are not in `~/.aws/config` yet, or `rolehop login <org>` when the session has ended. Exit code `1` if any organization is not ready.
+Session status per organization, with the estimated time left. Each problem is followed by the command that fixes it: `rolehop sync` when the organization's profiles are not in `~/.aws/config` yet, or `rolehop login <org>` when the session has ended. An active session with an estimated 30 minutes or less left is shown as a warning, with the command that renews it; it still counts as ready. Exit code `1` if any organization is not ready.
 
 ```text
 rolehop status [--json] [ORG ...]
@@ -84,6 +84,22 @@ Profile catalog: organization, account, account ID, role and profile name.
 ```text
 rolehop list [--json] [--org ORG]
 ```
+
+## `rolehop console`
+
+Opens the AWS console in your browser, already in the account and role of a profile. It uses an [access portal shortcut link](https://docs.aws.amazon.com/singlesignon/latest/userguide/createshortcutlink.html), so rolehop handles no credentials: the browser signs in through the portal if it needs to.
+
+```text
+rolehop console PROFILE [--to URL] [--url]
+```
+
+| Option | Description |
+|---|---|
+| `PROFILE` | A profile from `rolehop list`. Chained roles (`assume_roles`) are not available in the portal: open their source profile. |
+| `--to URL` | Console page to go to, for example `https://console.aws.amazon.com/s3/home`. Default: the console home. |
+| `--url` | Print the link instead of opening it. |
+
+On WSL it opens the Windows browser. Without a browser, for example over SSH, it prints the link and exits with code `1`. The link contains the account ID and the role name, but grants no access by itself.
 
 ## `rolehop refresh`
 

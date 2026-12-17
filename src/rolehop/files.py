@@ -1,12 +1,39 @@
-"""Atomic text writes, shared by everything that modifies a file the user depends on."""
+"""Backups and atomic text writes, shared by everything that modifies a file the user depends on."""
 
 from __future__ import annotations
 
+import datetime as dt
 import errno
 import os
+import re
+import shutil
 import stat
 import tempfile
 from pathlib import Path
+
+KEEP_BACKUPS = 5
+
+
+def _stamp() -> str:
+    return f"{dt.datetime.now():%Y%m%d-%H%M%S}"
+
+
+def backup(path: Path) -> Path:
+    """Copy a file to ``<name>.bak-<timestamp>`` next to it, and delete old backups of the same file.
+
+    The latest ``KEEP_BACKUPS`` stay, and so does the very first one: the file as it was before rolehop changed it.
+    """
+    copy = path.with_name(f"{path.name}.bak-{_stamp()}")
+    if not copy.exists():  # two changes in the same second: the older content is the one worth keeping
+        shutil.copy2(path, copy)
+    ours = re.compile(re.escape(path.name) + r"\.bak-\d{8}-\d{6}")
+    backups = sorted(p for p in path.parent.iterdir() if ours.fullmatch(p.name))
+    for old in backups[1:-KEEP_BACKUPS]:
+        try:
+            old.unlink()
+        except OSError:
+            pass  # tidying up must never stop the write it protects
+    return copy
 
 
 def atomic_write(path: Path, text: str, mode: int | None = None) -> None:

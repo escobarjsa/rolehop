@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 from pathlib import Path
 
 HOME = Path.home()
@@ -26,6 +25,8 @@ LEGACY_STATE_DIR = STATE_DIR.with_name(LEGACY_NAME)
 
 def migrate_legacy() -> list[str]:
     """Copy awsorg's orgs.toml and state to the rolehop paths if they don't exist yet. Never deletes anything."""
+    import shutil
+
     from rolehop import ui
     from rolehop.i18n import _  # imported here: rolehop.i18n imports this module
     msgs = []

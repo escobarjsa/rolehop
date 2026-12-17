@@ -279,8 +279,8 @@ def test_runner_runs_the_command_and_reports_blocked_orgs(sample, monkeypatch, c
 def test_cwd_direnv_appends_export(tmp_path, monkeypatch):
     env_file = tmp_path / "claude.env"
     monkeypatch.setenv("CLAUDE_ENV_FILE", str(env_file))
-    monkeypatch.setattr(hooks.shutil, "which", lambda name: "/usr/bin/direnv")
-    monkeypatch.setattr(hooks.subprocess, "run", lambda cmd, **kw: completed(0, "export AWS_PROFILE=x\n"))
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/direnv")
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: completed(0, "export AWS_PROFILE=x\n"))
     assert hooks.cwd_direnv(json.dumps({"new_cwd": str(tmp_path)})) == 0
     assert env_file.read_text() == "export AWS_PROFILE=x\n"
     assert hooks.cwd_direnv("not json") == 0
@@ -291,7 +291,7 @@ def test_herdr_title(monkeypatch):
     calls = []
     monkeypatch.setenv("HERDR_PANE_ID", "p1")
     monkeypatch.setenv("HERDR_BIN_PATH", "/opt/herdr")
-    monkeypatch.setattr(hooks.subprocess, "Popen", lambda args, **kw: calls.append(args))
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kw: calls.append(args))
     hooks._herdr_title("⚠ AWS: run rolehop login acme")
     hooks._herdr_title(None)
     assert calls[0][-3:] == ["--title", "⚠ AWS: run rolehop login acme", "p1"] and "--clear-title" in calls[1]
@@ -344,11 +344,11 @@ def test_doctor_online(sample, no_agents, monkeypatch, capsys):
     assert cli_.main(["sync", "--quiet"]) == 0
     from rolehop import upgrade
     monkeypatch.setattr(doctor, "aws_cli_version", lambda: (2, 30, 0))
-    monkeypatch.setattr(session, "check_org", lambda org: {"ok": True, "estimated_left_min": 30})
+    monkeypatch.setattr(session, "check_org", lambda org: {"ok": True, "estimated_left_min": 90})
     monkeypatch.setattr(upgrade, "latest_release", lambda: {"version": "99.0.0"})
     assert cli_.main(["doctor", "--online"]) == 0
     out = capsys.readouterr().out
-    assert "active · ~0h30m left (estimated)" in out and "99.0.0 is available" in out
+    assert "active · ~1h30m left (estimated)" in out and "99.0.0 is available" in out
 
 
 def test_aws_cli_version_parsing(monkeypatch):

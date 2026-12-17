@@ -120,7 +120,7 @@ def login_for_discovery(org: dict) -> bool:
     finally:
         os.unlink(tmp)
     if rc == 0:
-        session.write_state(org["name"], last_login=dt.datetime.now(dt.UTC).isoformat(), blocked=False)
+        session.record_login(org)
     return rc == 0
 
 

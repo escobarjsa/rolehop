@@ -10,15 +10,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from rolehop import awsconfig, config, errors, files, paths, ui
+from rolehop import awsconfig, config, errors, expiry, files, paths, ui
 from rolehop.i18n import _
 
-# Actual AWS CLI / botocore / aws-sdk-go-v2 messages when the SSO session has ended.
-EXPIRED_RE = re.compile(
-    r"Error when retrieving token from sso|The SSO session associated with this profile has expired"
-    r"|UnauthorizedSSOToken|Token has expired and refresh failed|refresh cached SSO token failed"
-    r"|InvalidGrantException|SSO session.{0,40}(has expired|is invalid)|Error loading SSO Token"
-    r"|ExpiredToken")
 NOT_FOUND_RE = re.compile(r"The config profile \(.+?\) could not be found")
 # Never signed in on this machine (no cached token), as opposed to a session that ran out.
 NOT_SIGNED_IN_RE = re.compile(r"Token for \S+ does not exist|Error loading SSO Token: Token .* does not exist")
@@ -57,6 +51,12 @@ def write_state(org: str, **values) -> None:
         files.atomic_write(state_file(org), json.dumps(read_state(org) | values))
 
 
+def record_login(org: dict) -> None:
+    """Note a successful login. The hook estimates the time left from this alone, without reading orgs.toml."""
+    write_state(org["name"], last_login=dt.datetime.now(dt.UTC).isoformat(),
+                session_hours=org.get("portal_session_hours", 8), blocked=False, blocked_at=None)
+
+
 def check_org(org: dict) -> dict:
     """Check an org's session with `aws sts get-caller-identity` on its probe profile.
 
@@ -71,13 +71,10 @@ def check_org(org: dict) -> dict:
     st = read_state(org["name"])
     res["blocked"] = bool(st.get("blocked"))
     if st.get("last_login"):
-        try:
-            elapsed = dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(st["last_login"])
-            left = dt.timedelta(hours=float(org["portal_session_hours"])) - elapsed
+        left = expiry.minutes_left(st["last_login"], org["portal_session_hours"])
+        if left is not None:
             res["last_login"] = st["last_login"]
-            res["estimated_left_min"] = max(int(left.total_seconds() // 60), 0)
-        except (TypeError, ValueError):
-            pass
+            res["estimated_left_min"] = left
     if not prof:
         res.update(code="no_profiles", error="no profiles defined")
         return res
@@ -120,7 +117,7 @@ def classify(stderr: str) -> str:
         return "needs_sync"
     if NOT_SIGNED_IN_RE.search(stderr):
         return "not_signed_in"
-    if EXPIRED_RE.search(stderr):
+    if expiry.EXPIRED_RE.search(stderr):
         return "expired"
     if FORBIDDEN_RE.search(stderr):
         return "forbidden"

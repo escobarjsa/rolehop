@@ -6,7 +6,6 @@ import datetime as dt
 import difflib
 import json
 import re
-import shutil
 import tomllib
 from pathlib import Path
 
@@ -330,8 +329,7 @@ def write_orgs(orgs: list[dict]) -> None:
     tomllib.loads(text)  # sanity check: never write broken TOML
     paths.CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     if paths.CONFIG_PATH.exists():
-        backup = paths.CONFIG_PATH.with_name(f"{paths.CONFIG_PATH.name}.bak-{dt.datetime.now():%Y%m%d-%H%M%S}")
-        shutil.copy2(paths.CONFIG_PATH, backup)
+        backup = files.backup(paths.CONFIG_PATH)
         ui.echo("  ✓ " + _("Backup: {path}", path=ui.short(backup)))
     files.atomic_write(paths.CONFIG_PATH, text, mode=0o600)
     ui.echo("  ✓ " + _("Saved {path}", path=ui.short(paths.CONFIG_PATH)))

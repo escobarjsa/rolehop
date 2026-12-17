@@ -9,7 +9,6 @@ Everything is idempotent, backed up and uninstallable.
 
 from __future__ import annotations
 
-import datetime as dt
 import json
 import shutil
 import sys
@@ -137,8 +136,7 @@ class Changes:
         existed = target.exists()
         backup: Path | None = None
         if existed and target not in self._backed:
-            backup = target.with_name(f"{target.name}.bak-{dt.datetime.now():%Y%m%d-%H%M%S}")
-            shutil.copy2(target, backup)
+            backup = files.backup(target)
             self._backed.add(target)
         files.atomic_write(target, text)
         if backup is not None:

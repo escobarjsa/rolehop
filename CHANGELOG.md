@@ -3,6 +3,19 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.0] - 2026-12-17
+
+### Added
+- `rolehop console <profile>` opens the AWS console of that account and role in your browser, through an access portal shortcut link. `--to URL` goes to a specific page and `--url` prints the link. No credentials are involved. It opens the Windows browser on WSL.
+- Warning before the session ends: with an estimated 30 minutes or less left, `rolehop status` shows the command that renews it, and the hook tells the AI agent once per login. The hook needs a login made with this version.
+
+### Changed
+- The agent hook is several times faster: it no longer loads the whole CLI after every shell command. Other commands start faster too.
+- Old backups are cleaned up. For each file, rolehop keeps the first backup (the file as it was before rolehop changed it) and the latest five. Only files with rolehop's own `.bak-YYYYmmdd-HHMMSS` names are deleted.
+
+### Fixed
+- Two changes to the same file within one second no longer overwrite the first backup.
+
 ## [1.8.2] - 2026-12-17
 
 ### Security

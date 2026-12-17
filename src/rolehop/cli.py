@@ -10,6 +10,7 @@ Subcommands:
   login [org ...] [--force]    run aws sso login only where needed (shortcut: awslogin)
   status [org ...] [--json]    session status per org
   list [--json] [--org ORG]    catalog of available profiles
+  console PROFILE [--url]      open the AWS console of a profile in the browser
   run [--login] [--max 6h] [-- CMD]   check the session before leaving an agent to work
   agent list|install|uninstall|rules  instructions and hooks for AI agents
   envrc PROFILE [--state P]    print an .envrc for direnv
@@ -41,7 +42,7 @@ if sys.version_info < (3, 11):  # noqa: UP036 - clear message when run on an old
     sys.exit("rolehop requires Python 3.11 or later (for tomllib).")
 
 from rolehop import __version__ as VERSION  # noqa: E402
-from rolehop import awsconfig, config, errors, paths, portal, session, ui, wizard  # noqa: E402
+from rolehop import awsconfig, config, errors, expiry, paths, portal, session, ui, wizard  # noqa: E402
 from rolehop.i18n import _  # noqa: E402
 
 
@@ -115,6 +116,11 @@ def status_line(r: dict) -> tuple[str, str, str, str]:
     """
     org = r.get("org", "?")
     code = r.get("code")
+    minutes = r.get("estimated_left_min")
+    if r.get("ok") and minutes is not None and minutes <= expiry.ENDING_SOON_MIN:
+        return ("warn", _("active, ends soon · {left} · account {account}", left=session.fmt_left(minutes),
+                          account=r.get("account") or "?"),
+                _("to renew it now, run: {cmd}", cmd=f"rolehop login {org} --force"), "")
     if r.get("ok"):
         return "ok", _("active · {left} · account {account}", left=session.fmt_left(r.get("estimated_left_min")),
                        account=r.get("account") or "?"), "", ""
@@ -237,7 +243,7 @@ def cmd_login(args) -> int:
         p = subprocess.run(cmd)
         ui.debug(f"aws sso login exited with {p.returncode}")
         if p.returncode == 0:
-            session.write_state(org["name"], last_login=dt.datetime.now(dt.UTC).isoformat(), blocked=False)
+            session.record_login(org)
             r = session.check_org(org)
             if r["ok"]:
                 ui.echo("✓ " + _("{org}: logged in · account {account}", org=org["name"], account=r["account"]))
@@ -454,7 +460,7 @@ def awslogin_main() -> int:
     return main(["login", *sys.argv[1:]])
 
 
-COMMANDS = ("setup,init,sync,login,status,list,refresh,remove,run,agent,envrc,discover,doctor,language,upgrade,"
+COMMANDS = ("setup,init,sync,login,status,list,console,refresh,remove,run,agent,envrc,discover,doctor,language,upgrade,"
             "completion,uninstall")
 
 
@@ -556,7 +562,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--json", action="store_true", help=_("machine-readable output (only with list)"))
     s.set_defaults(func=cmd_agent)
 
-    from rolehop import completion, doctor, manage, upgrade
+    from rolehop import completion, console, doctor, manage, upgrade
+    console.register(sub)
     manage.register(sub)
     doctor.register(sub)
     upgrade.register(sub)
