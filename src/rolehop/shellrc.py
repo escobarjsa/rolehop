@@ -7,7 +7,7 @@ import os
 import shutil
 from pathlib import Path
 
-from rolehop import ui
+from rolehop import files, ui
 from rolehop.i18n import _
 
 MARK_BEGIN = "# >>> rolehop (managed by rolehop setup) >>>"
@@ -125,7 +125,7 @@ def ensure_shell_integration(dry_run: bool = False, home: Path | None = None, sh
         backup = target.with_name(f"{target.name}.bak-{dt.datetime.now():%Y%m%d-%H%M%S}")
         shutil.copy2(target, backup)
         msgs.append("✓ " + _("Backup: {path}", path=ui.short(backup)))
-    target.write_text(new)
+    files.atomic_write(target, new)
     if add_direnv:
         msgs.append("✓ " + _("{rc}: added ~/.local/bin to PATH and the direnv hook", rc=shown))
     else:
@@ -171,7 +171,7 @@ def remove_shell_integration(home: Path | None = None) -> list[str]:
             continue
         backup = target.with_name(f"{target.name}.bak-{dt.datetime.now():%Y%m%d-%H%M%S}")
         shutil.copy2(target, backup)
-        target.write_text(new)
+        files.atomic_write(target, new)
         msgs.append("✓ " + _("{rc}: removed the block added by rolehop (backup: {backup})", rc=ui.short(rc),
                              backup=backup.name))
     return msgs

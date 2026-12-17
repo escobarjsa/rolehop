@@ -77,7 +77,7 @@ def run_checks(online: bool = False) -> list[Check]:
                             _("run: {cmd}, then open a new terminal", cmd="rolehop setup")))
     elif not login:
         checks.append(Check("path", "warn", _("the `awslogin` shortcut is not on PATH"),
-                            _run("uv tool install --force rolehop")))
+                            _run("rolehop upgrade --force")))
     elif Path(login).resolve().parent != Path(exe).resolve().parent:
         checks.append(Check("path", "warn", _("`awslogin` resolves to {path}, not next to rolehop (an old copy?)",
                                               path=ui.short(login)),
@@ -95,6 +95,7 @@ def run_checks(online: bool = False) -> list[Check]:
         total = len(config.catalog(orgs))
         checks.append(Check("orgs.toml", "ok", _("{path} · organizations: {orgs}, profiles: {profiles}",
                                                  path=ui.short(paths.CONFIG_PATH), orgs=len(orgs), profiles=total)))
+        checks += [Check("orgs.toml", "warn", message, fix) for message, fix in config.lint(orgs)]
     except errors.ConfigError as exc:
         if not paths.CONFIG_PATH.exists():  # first run: setup does everything (wizard, profiles, agents)
             checks.append(Check("orgs.toml", "error", str(exc), _run("rolehop setup")))

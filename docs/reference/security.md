@@ -6,7 +6,7 @@
 - **Token in memory only.** `init`, `discover` and `refresh` read the cached SSO token in memory to query the AWS access portal (`portal.sso.<region>.amazonaws.com`) and never print or log it.
 - **Token renewal without touching it.** When the access-portal token has expired, rolehop moves one role's cached credentials in `~/.aws/cli/cache` aside so the AWS CLI renews the token itself on the next call, and puts them back if renewal fails. This is the only file rolehop touches in the AWS CLI caches.
 - **No injection.** Every value from `orgs.toml` is validated against strict patterns (names, HTTPS URLs, regions, 12-digit IDs, IAM role ARNs) before anything reaches `~/.aws/config`. Newlines, brackets and comment characters are rejected.
-- **Safe writes.** Validated output is parsed as INI, written atomically with mode `0600`, with a timestamped backup, and only inside `rolehop`'s own blocks.
+- **Safe writes.** Validated output is parsed as INI, written atomically with mode `0600`, with a timestamped backup, and only inside `rolehop`'s own blocks. `orgs.toml`, shell rc files and agent settings are also written atomically and keep their permissions and symlinks, so an interrupted write never leaves them half-written. The one exception is a file mounted on its own, as dev containers do: it cannot be replaced, so it is written in place.
 - **Least surprise for agents.** Agent rules forbid reading `~/.aws`, exporting keys, using `aws configure export-credentials`, or starting interactive logins. On Claude Code this is enforced with `deny` permission rules.
 
 ## Supply chain

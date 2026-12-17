@@ -402,6 +402,14 @@ def test_verbose_prints_debug_without_secrets(sample, monkeypatch, capsys):
     assert capsys.readouterr().err == ""
 
 
+def test_doctor_reinstalls_from_verified_releases(sample, monkeypatch, capsys):
+    """rolehop is not on PyPI: suggesting `uv tool install rolehop` would install whatever someone publishes there."""
+    monkeypatch.setattr(doctor.shutil, "which", lambda name: "/opt/bin/rolehop" if name == "rolehop" else None)
+    cli.main(["doctor", "--json"])
+    path = next(c for c in json.loads(capsys.readouterr().out) if c["name"] == "path")
+    assert path["status"] == "warn" and path["fix"] == "run: rolehop upgrade --force"
+
+
 def test_awslogin_is_a_shortcut_for_rolehop_login(monkeypatch):
     seen = []
     monkeypatch.setattr(cli, "main", lambda argv=None: seen.append(argv) or 0)

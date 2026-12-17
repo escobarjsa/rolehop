@@ -7,7 +7,7 @@ import os
 import re
 import shutil
 
-from rolehop import config, errors, paths, ui
+from rolehop import config, errors, files, paths, ui
 from rolehop.i18n import _
 
 MARK_NAMES = f"(?:rolehop|{paths.LEGACY_NAME})"  # block marker names accepted when reading ~/.aws/config
@@ -177,10 +177,4 @@ def write_aws_config(text: str, indent: str = "") -> None:
         os.chmod(backup, 0o600)
         ui.echo(indent + "✓ " + _("Backup: {path}", path=ui.short(backup)))
     ui.debug(f"writing {target} atomically (mode 0600)")
-    tmp = target.with_name(target.name + ".rolehop-tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as fh:
-        fh.write(text)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.replace(tmp, target)
+    files.atomic_write(target, text, mode=0o600)

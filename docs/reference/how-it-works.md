@@ -58,7 +58,7 @@ Everything outside those markers is preserved byte for byte. Each write:
 
 ## State
 
-Small, non-secret JSON files in `~/.local/state/rolehop/<org>.json` record the time of the last login (for the estimate) and whether a hook marked the organization as blocked. Nothing in there grants access to anything.
+Small, non-secret JSON files in `~/.local/state/rolehop/<org>.json` record the time of the last login (for the estimate) and whether a hook marked the organization as blocked. Writes are atomic and serialized with a lock (`.lock`), so several agents and `rolehop login` can update them at the same time. Nothing in there grants access to anything.
 
 ## Discovery
 

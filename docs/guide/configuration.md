@@ -128,6 +128,8 @@ region = us-east-1
 
 Before anything is written, every value is validated: names, URLs, regions, 12-digit IDs, ARNs, duplicates, `source` references and `probe_profile`. The result is then parsed as INI. If anything fails, nothing is written and you get an error with the exact problem.
 
+Likely mistakes that do not prevent the file from working are **warnings**, shown by `rolehop sync` and `rolehop doctor`: keys rolehop does not know (with a suggestion, as in `portal_sesion_hours` → `portal_session_hours`) and a `default_role` that no account has. Unknown keys inside an organization, account or assumed role have no effect, but they are kept when `rolehop init`, `refresh` or `remove` rewrite the file. Comments and unknown top-level tables are not; the backup has them.
+
 ## Environment variables
 
 | Variable | Purpose |

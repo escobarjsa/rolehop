@@ -78,6 +78,9 @@ def cmd_sync(args) -> int:
                indent=len(pad) + 2, err=True)
         return 2
     assert new_free is not None
+    for message, fix in config.lint(orgs):
+        ui.echo(pad + "! " + message, err=True)
+        ui.fix(fix, indent=len(pad) + 2, err=True)
     if kept:
         ui.echo(pad + "! " + _("Kept the blocks of organizations no longer in orgs.toml: {orgs}", orgs=", ".join(kept)))
         ui.fix(_("to remove them, run: {cmd}", cmd="rolehop sync --prune"), indent=len(pad) + 2)

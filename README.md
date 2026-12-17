@@ -37,16 +37,13 @@ With `rolehop`, one `rolehop login` per organization unlocks every account and r
 Requires Python 3.11+ and AWS CLI v2 (2.22+). Linux, WSL or macOS.
 
 ```bash
-uv tool install rolehop        # or: pipx install rolehop
+uv tool install https://github.com/escobarjsa/rolehop/releases/download/v1.8.2/rolehop-1.8.2-py3-none-any.whl
 rolehop setup
 ```
 
-Before the PyPI release, install from GitHub - the latest [release](https://github.com/escobarjsa/rolehop/releases) or the main branch:
+With pipx, use `pipx install` and the same URL. For the main branch, install `git+https://github.com/escobarjsa/rolehop`.
 
-```bash
-uv tool install https://github.com/escobarjsa/rolehop/releases/download/v1.8.1/rolehop-1.8.1-py3-none-any.whl
-uv tool install git+https://github.com/escobarjsa/rolehop
-```
+> **rolehop is not on PyPI yet.** Install it only from this repository: a package called `rolehop` on PyPI would not be this project.
 
 Upgrade later with `rolehop upgrade`, check the installation with `rolehop doctor`, and remove everything with `rolehop uninstall`. Shell completion: `eval "$(rolehop completion zsh)"` (or `bash`, `fish`).
 

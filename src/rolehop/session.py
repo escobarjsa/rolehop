@@ -6,9 +6,11 @@ import datetime as dt
 import json
 import re
 import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
-from rolehop import awsconfig, config, errors, paths, ui
+from rolehop import awsconfig, config, errors, files, paths, ui
 from rolehop.i18n import _
 
 # Actual AWS CLI / botocore / aws-sdk-go-v2 messages when the SSO session has ended.
@@ -31,15 +33,28 @@ def state_file(org: str) -> Path:
 
 def read_state(org: str) -> dict:
     try:
-        return json.loads(state_file(org).read_text())
+        data = json.loads(state_file(org).read_text())
     except (OSError, ValueError):
         return {}
+    return data if isinstance(data, dict) else {}
+
+
+@contextmanager
+def _state_lock() -> Iterator[None]:
+    """Serialize read-modify-write of the state: hooks of several agents and `rolehop login` can overlap."""
+    with (paths.STATE_DIR / ".lock").open("w") as fh:
+        try:
+            import fcntl
+            fcntl.flock(fh, fcntl.LOCK_EX)  # released when the file is closed
+        except (ImportError, OSError):  # no locking here (some network file systems): writes are still atomic
+            pass
+        yield
 
 
 def write_state(org: str, **values) -> None:
     paths.STATE_DIR.mkdir(parents=True, exist_ok=True)
-    data = read_state(org) | values
-    state_file(org).write_text(json.dumps(data))
+    with _state_lock():
+        files.atomic_write(state_file(org), json.dumps(read_state(org) | values))
 
 
 def check_org(org: dict) -> dict:
