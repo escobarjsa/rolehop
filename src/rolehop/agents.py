@@ -10,6 +10,7 @@ Everything is idempotent, backed up and uninstallable.
 from __future__ import annotations
 
 import json
+import shlex
 import shutil
 import sys
 from dataclasses import dataclass
@@ -33,12 +34,17 @@ LEGACY_MD: list[tuple[str, str]] = [
 ]
 ALL_MD: list[tuple[str, str]] = [(MD_BEGIN, MD_END), *LEGACY_MD]
 LEGACY_DENY = ["Bash(awsorg login *)", "Bash(awsorg run --login *)"]
+# Claude Code matches these from the start of the command, so options before a subcommand need their own rule
+# (`aws --profile x configure export-credentials`). The pre-tool hook (hooks.guard_reason) also sees through wrappers.
 CLAUDE_DENY = [
     "Read(~/.aws/**)", "Edit(~/.aws/**)",
     "Bash(aws configure export-credentials *)", "Bash(aws configure get *)", "Bash(aws sso get-role-credentials *)",
     "Bash(aws sso login *)", "Bash(awslogin *)", "Bash(rolehop login *)", "Bash(rolehop run --login *)",
     "Bash(claude-aws-run --login *)", "Bash(assume *)", "Bash(granted *)", "Bash(direnv allow *)",
+    "Bash(aws * configure export-credentials *)", "Bash(aws * configure get *)", "Bash(aws * sso get-role-credentials *)",
+    "Bash(aws * sso login *)", "Bash(rolehop * login *)", "Bash(rolehop run * --login *)", "Bash(rolehop _mark *)",
 ]
+RECORD = ".rolehop-deny.json"  # next to settings.json: the deny rules rolehop added, so uninstall removes only those
 
 
 @dataclass
@@ -201,8 +207,25 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- per-agent hooks
-def _hook_cmd(fmt: str) -> str:
-    return f"{rolehop_command()} hook post-tool --format {fmt}"
+def _hook_cmd(fmt: str, kind: str = "post-tool") -> str:
+    return f"{shlex.quote(rolehop_command())} hook {kind} --format {fmt}"
+
+
+def _load_record(path: Path) -> list[str]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    rules = data.get("deny_added") if isinstance(data, dict) else None
+    return [r for r in rules if isinstance(r, str)] if isinstance(rules, list) else []
+
+
+def _save_record(path: Path, rules: list[str] | None) -> None:
+    """Remember which deny rules rolehop added (None forgets them)."""
+    if rules is None:
+        path.unlink(missing_ok=True)
+        return
+    files.atomic_write(path, json.dumps({"deny_added": sorted(set(rules))}, indent=2) + "\n")
 
 
 def _is_ours(cmd: str) -> bool:
@@ -274,13 +297,17 @@ def install_hooks(agent: Agent, home: Path, ch: Changes) -> None:
     if fmt == "claude":
         _merge_nested_hooks(data, "PostToolUse", "Bash", _hook_cmd("claude"))
         _merge_nested_hooks(data, "PostToolUseFailure", "Bash", _hook_cmd("claude"))
-        _merge_nested_hooks(data, "CwdChanged", None, f"{rolehop_command()} hook cwd")
+        _merge_nested_hooks(data, "PreToolUse", "Bash", _hook_cmd("claude", "pre-tool"))
+        _merge_nested_hooks(data, "CwdChanged", None, f"{shlex.quote(rolehop_command())} hook cwd")
         perms = data.setdefault("permissions", {})
         deny = perms.setdefault("deny", [])
-        for rule in CLAUDE_DENY:
-            if rule not in deny:
-                deny.append(rule)
+        added = [rule for rule in CLAUDE_DENY if rule not in deny]
+        deny.extend(added)
+        if added and not ch.dry_run:  # rules the user already had are theirs: uninstall must leave them
+            record = path.with_name(RECORD)
+            _save_record(record, _load_record(record) + added)
     elif fmt == "codex":
+        _merge_nested_hooks(data, "PreToolUse", "Bash", _hook_cmd("codex", "pre-tool"))
         _merge_nested_hooks(data, "PostToolUse", "Bash", _hook_cmd("codex"))
     elif fmt == "gemini":
         _merge_nested_hooks(data, "AfterTool", "run_shell_command", _hook_cmd("gemini"))
@@ -307,7 +334,13 @@ def uninstall_hooks(agent: Agent, home: Path, ch: Changes) -> None:
         return
     data = _strip_nested_hooks(data)
     if agent.hooks == "claude" and isinstance(data.get("permissions", {}).get("deny"), list):
-        data["permissions"]["deny"] = [r for r in data["permissions"]["deny"] if r not in CLAUDE_DENY + LEGACY_DENY]
+        # Only the rules rolehop recorded as added. Without a record (1.9 and older) every rule stays: the user may have
+        # written them, and keeping a protection is the safe mistake.
+        record = path.with_name(RECORD)
+        ours = set(_load_record(record)) | set(LEGACY_DENY)  # awsorg's rules can only have come from awsorg
+        data["permissions"]["deny"] = [r for r in data["permissions"]["deny"] if r not in ours]
+        if not ch.dry_run:
+            _save_record(record, None)
     ch.write(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n", _("{agent} hooks", agent=agent.name))
 
 
@@ -320,7 +353,12 @@ def install(agent: Agent, home: Path, ch: Changes, with_hooks: bool = True) -> N
         assert agent.rules_path is not None  # every non-UI agent has a rules file
         path = home / agent.rules_path
         if agent.rules_mode == "file":
-            ch.write(path, agent.frontmatter + rules_text(), _("{agent} rules", agent=agent.name))
+            if _foreign(path):
+                ch.lines.append("✗ " + _("{agent}: {path} exists and was not written by rolehop, so it was left alone. "
+                                         "Move it, then run: rolehop agent install {key}",
+                                         agent=agent.name, path=ui.short(path), key=agent.key))
+            else:
+                ch.write(path, agent.frontmatter + rules_text(), _("{agent} rules", agent=agent.name))
         else:
             target = path.resolve() if path.is_symlink() else path
             current = target.read_text(encoding="utf-8") if target.exists() else ""
@@ -337,7 +375,10 @@ def uninstall(agent: Agent, home: Path, ch: Changes) -> None:
     if agent.rules_path:
         path = home / agent.rules_path
         if agent.rules_mode == "file":
-            ch.remove(path, _("{agent} rules", agent=agent.name))
+            if _foreign(path):
+                ch.hint(_("{agent}: kept {path}, which was not written by rolehop", agent=agent.name, path=ui.short(path)))
+            else:
+                ch.remove(path, _("{agent} rules", agent=agent.name))
         elif path.exists():
             new = _without_block(path.read_text(encoding="utf-8"))
             if new:
@@ -348,13 +389,22 @@ def uninstall(agent: Agent, home: Path, ch: Changes) -> None:
         uninstall_hooks(agent, home, ch)
 
 
+def _foreign(path: Path) -> bool:
+    """A dedicated rules file that exists but was not written by rolehop (or awsorg): it belongs to the user."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return "rolehop" not in text and "awsorg" not in text
+
+
 def status(agent: Agent, home: Path) -> dict:
     installed = False
     if agent.rules_path:
         p = home / agent.rules_path
         if p.exists():
             text = p.read_text(encoding="utf-8", errors="replace")
-            installed = agent.rules_mode == "file" or any(begin in text for begin, _ in ALL_MD)
+            installed = (agent.rules_mode == "file" and not _foreign(p)) or any(begin in text for begin, _ in ALL_MD)
     return {"agent": agent.key, "name": agent.name, "detected": agent.detected(home), "installed": installed,
             "rules": str(home / agent.rules_path) if agent.rules_path else "(UI)", "hooks": agent.hooks or "-"}
 
@@ -366,6 +416,8 @@ def has_leftovers(agent: Agent, home: Path) -> bool:
     if not agent.hooks:
         return False
     path = _hooks_target(agent, home)
+    if path.with_name(RECORD).exists():
+        return True
     for candidate in ([path, path.with_name("awsorg.json")] if agent.hooks == "copilot" else [path]):
         if not candidate.exists():
             continue

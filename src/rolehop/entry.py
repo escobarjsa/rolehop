@@ -19,10 +19,11 @@ def main() -> int:
             if argv == ["hook", "cwd"]:
                 from rolehop import hooks
                 return hooks.cwd_direnv()
-            if argv[1:2] == ["post-tool"] and (len(argv) == 2 or (
+            if argv[1:2] in (["post-tool"], ["pre-tool"]) and (len(argv) == 2 or (
                     len(argv) == 4 and argv[2] == "--format" and argv[3] in FORMATS)):
                 from rolehop import hooks
-                return hooks.post_tool(argv[3] if len(argv) == 4 else "claude")
+                run = hooks.pre_tool if argv[1] == "pre-tool" else hooks.post_tool
+                return run(argv[3] if len(argv) == 4 else "claude")
         except Exception:  # noqa: BLE001 - a hook must never break the agent's session
             return 0
     from rolehop import cli

@@ -3,6 +3,25 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.0] - 2026-12-23
+
+A security review of the whole tool. Every point below is covered by `tests/test_security.py`; [Security](https://escobarjsa.github.io/rolehop/reference/security/#how-it-is-tested) lists what is tested.
+
+### Security
+- `ROLEHOP_PORTAL_ENDPOINT` (and the legacy `AWSORG_PORTAL_ENDPOINT`) could send the SSO access token to any server, for example from a repository's `.envrc`. It is now accepted only for addresses on this computer, and access-portal requests never follow redirects.
+- `ROLEHOP_RELEASES_URL` could make `rolehop upgrade` install a package from anywhere, with checksums chosen by the same server. It is now accepted only for addresses on this computer, and upgrades accept only `rolehop-<version>-py3-none-any.whl` files from this repository's GitHub releases (no other names, paths, hosts or `http`).
+- New command guard for Claude Code and Codex (`rolehop hook pre-tool`, a `PreToolUse` hook): it refuses commands that print credentials or read `~/.aws/sso`, `~/.aws/cli/cache` or `~/.aws/credentials`, sign-ins and `direnv allow`, also behind `sudo`, `env`, `bash -c`, `eval`, full paths or options before the subcommand, which deny rules cannot see. Run `rolehop agent install` to add it; on Codex, approve it with `/hooks`.
+- More Claude Code deny rules cover options before the subcommand (`aws --profile x configure export-credentials`, `rolehop -v login`) and the internal `rolehop _mark`.
+- `rolehop uninstall` no longer removes deny rules you had written yourself: rolehop now records which rules it added and removes only those. After an install made with an older version, the rules are kept.
+- `rolehop agent install` no longer overwrites, and `uninstall` no longer deletes, an `aws.md` rules file you wrote yourself.
+- Everything rolehop prints is cleaned of control characters, so names from the access portal or errors from AWS cannot inject terminal escape sequences. Portal data is validated: account IDs must be 12 digits.
+- `orgs.toml` values with control characters are rejected.
+- A "session expired" mark is cleared only by a real AWS call, not by `aws --version`, `aws configure list`, `terraform fmt`, `rolehop list` or a command that merely mentions `AWS_PROFILE=`.
+- Backups are always private (`0600`).
+- The hook commands written into agent settings are quoted, so an install path with spaces (for example `/Users/First Last`) no longer breaks them.
+- Release workflow: lint and tests run in a job without signing permissions, the build backend is pinned with hashes (`build-constraints.txt`), and only commits on `main` are released. The CI summary step no longer expands `${{ }}` inside a script.
+- The test suite cannot reach the network or the real state folder.
+
 ## [1.9.0] - 2026-12-17
 
 ### Added

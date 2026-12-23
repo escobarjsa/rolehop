@@ -14,17 +14,19 @@ HEAVY = ("rolehop.cli", "rolehop.config", "rolehop.i18n", "argparse", "tomllib",
          "subprocess", "shutil")
 
 
-@pytest.mark.parametrize("command", ["ls -la", "aws s3 ls"])
-def test_hook_loads_only_what_it_needs(sample, command):
+@pytest.mark.parametrize("kind", ["post-tool", "pre-tool"])
+@pytest.mark.parametrize("command", ["ls -la", "aws s3 ls", "aws configure export-credentials"])
+def test_hook_loads_only_what_it_needs(sample, command, kind):
     _, p = sample
     (p.state).mkdir(parents=True)
     (p.state / "acme.json").write_text('{"last_login": "2026-01-01T00:00:00+00:00", "session_hours": 8}')
     payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "tool_response": {"stdout": "", "stderr": ""}})
     code = ("import sys; before = set(sys.modules); from rolehop.entry import main; "
-            "sys.argv = ['rolehop', 'hook', 'post-tool', '--format', 'claude']; rc = main(); "
+            f"sys.argv = ['rolehop', 'hook', '{kind}', '--format', 'claude']; rc = main(); "
             f"print([m for m in {HEAVY!r} if m in set(sys.modules) - before], rc)")
     out = subprocess.run([sys.executable, "-c", code], input=payload, capture_output=True, text=True, check=True)
-    assert out.stdout.strip() == "[] 0", out.stdout + out.stderr
+    blocked = kind == "pre-tool" and "export-credentials" in command
+    assert out.stdout.strip() == ("[] 2" if blocked else "[] 0"), out.stdout + out.stderr
 
 
 def test_commands_do_not_load_the_http_client(sample):

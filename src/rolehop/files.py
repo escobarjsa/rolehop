@@ -26,6 +26,7 @@ def backup(path: Path) -> Path:
     copy = path.with_name(f"{path.name}.bak-{_stamp()}")
     if not copy.exists():  # two changes in the same second: the older content is the one worth keeping
         shutil.copy2(path, copy)
+        os.chmod(copy, 0o600)  # a backup can hold settings or profiles: never readable by other users
     ours = re.compile(re.escape(path.name) + r"\.bak-\d{8}-\d{6}")
     backups = sorted(p for p in path.parent.iterdir() if ours.fullmatch(p.name))
     for old in backups[1:-KEEP_BACKUPS]:

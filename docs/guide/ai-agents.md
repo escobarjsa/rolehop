@@ -22,7 +22,7 @@ rolehop agent rules                   # print the rules (e.g. to paste into Curs
 
 | Agent | Global instructions | Session-expired hook |
 |---|---|---|
-| Claude Code | `~/.claude/rules/aws.md` | :lucide-check: `PostToolUse` / `PostToolUseFailure` + `deny` rules + `CwdChanged` (direnv) |
+| Claude Code | `~/.claude/rules/aws.md` | :lucide-check: `PostToolUse` / `PostToolUseFailure` + command guard (`PreToolUse`) + `deny` rules + `CwdChanged` (direnv) |
 | OpenAI Codex CLI | block in `~/.codex/AGENTS.md` | :lucide-check: `~/.codex/hooks.json` - approve it with `/hooks` |
 | Kiro (CLI and IDE) | `~/.kiro/steering/aws.md` | - |
 | GitHub Copilot CLI | block in `~/.copilot/copilot-instructions.md` | :lucide-check: `~/.copilot/hooks/rolehop.json` |
@@ -59,14 +59,28 @@ For Claude Code, `rolehop` also merges these `deny` rules into `~/.claude/settin
 
 ```text
 Read(~/.aws/**)          Edit(~/.aws/**)
-Bash(aws configure export-credentials *)
-Bash(aws configure get *)
-Bash(aws sso get-role-credentials *)
-Bash(aws sso login *)    Bash(awslogin *)
-Bash(rolehop login *)    Bash(rolehop run --login *)
+Bash(aws configure export-credentials *)    Bash(aws * configure export-credentials *)
+Bash(aws configure get *)                   Bash(aws * configure get *)
+Bash(aws sso get-role-credentials *)        Bash(aws * sso get-role-credentials *)
+Bash(aws sso login *)    Bash(aws * sso login *)    Bash(awslogin *)
+Bash(rolehop login *)    Bash(rolehop * login *)
+Bash(rolehop run --login *)    Bash(rolehop run * --login *)    Bash(rolehop _mark *)
 Bash(assume *)           Bash(granted *)
 Bash(direnv allow *)
 ```
+
+It records which rules it added: uninstalling removes only those, and rules you already had stay.
+
+## The command guard
+
+Deny rules match the start of a command, so `sudo aws configure export-credentials` or `bash -c "…"` get past them. For Claude Code and Codex, rolehop also installs a `PreToolUse` hook, `rolehop hook pre-tool`, that reads each shell command before it runs, through wrappers, full paths, chains and options. It refuses commands that print credentials, anything that touches `~/.aws/sso`, `~/.aws/cli/cache` or `~/.aws/credentials`, sign-ins and `direnv allow`, and tells the agent why:
+
+```text
+rolehop blocked this command: it prints AWS credentials. Use AWS through profiles instead
+(AWS_PROFILE=<profile> aws ...). If the user needs this, ask them to run it in their own terminal.
+```
+
+Ordinary AWS work (`AWS_PROFILE=… aws s3 ls`, `terraform plan`, reading `~/.aws/config`) is never blocked. If the guard fails for any reason, the command runs. See [Security](../reference/security.md#guardrails-for-ai-agents).
 
 !!! warning "Rules are guidance, not a sandbox"
 

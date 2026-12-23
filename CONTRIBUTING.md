@@ -27,7 +27,7 @@ Run these before opening a pull request - CI runs the same checks on Linux and m
 uv run --group dev ruff check src tests     # lint
 uv run --group dev mypy                      # type checks
 uv run --group dev pytest --cov=rolehop      # tests (coverage must stay at or above 85%)
-uv build                                     # package builds
+uv build --build-constraints build-constraints.txt --require-hashes   # package builds (pinned backend)
 uv run --group docs zensical build --clean   # docs build (only if you changed docs/)
 ```
 
@@ -42,7 +42,8 @@ These are deliberate design choices; changes that break them are unlikely to be 
 3. **Validate before writing.** Every write to `~/.aws/config`, `orgs.toml`, shell rc files or agent configuration is validated first, backed up, written atomically where possible, and limited to rolehop's own marked blocks.
 4. **Idempotent and reversible.** Running a command twice yields the same result, and everything rolehop adds can be removed (`rolehop uninstall`).
 5. **Backwards compatible on disk.** Users have files written by older versions (including the former `awsorg` name and older marker texts). New versions must keep recognizing and migrating them.
-6. **Tests never touch the real home directory or the network.** Use the fixtures in `tests/conftest.py` and the local mock servers in the tests.
+6. **Tests never touch the real home directory or the network.** Use the fixtures in `tests/conftest.py` and the local mock servers in the tests. The suite enforces it: any connection outside `127.0.0.1` fails the test.
+7. **Security invariants are tests.** `tests/test_security.py` checks the security model deterministically (see [Security](https://escobarjsa.github.io/rolehop/reference/security/#how-it-is-tested)). If a change makes one fail, change the code. If a new function really must write files or open URLs, add it to the reviewed list in that test, with the reason.
 
 ## Making a change
 

@@ -14,6 +14,24 @@ def env(name: str) -> str | None:
     return os.environ.get(f"ROLEHOP_{name}") or os.environ.get(f"{LEGACY_NAME.upper()}_{name}") or None
 
 
+LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+def is_local_url(url: str) -> bool:
+    """True for an http(s) address on this computer, with nothing that could hide another host (user info, tricks).
+
+    Overrides of the AWS portal and GitHub addresses exist for the test suite: anything else could make rolehop send the
+    SSO token, or install code, from a server picked by whoever controls the environment (for example a repo's .envrc).
+    """
+    from urllib.parse import urlsplit
+    try:
+        parts = urlsplit(url)
+        parts.port  # noqa: B018 - raises ValueError for a malformed port
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and parts.hostname in LOCAL_HOSTS and "@" not in parts.netloc
+
+
 CONFIG_PATH = Path(env("CONFIG") or HOME / ".config/rolehop/orgs.toml")
 # User preferences (language…), kept apart from orgs.toml so the wizard can rewrite orgs.toml freely.
 SETTINGS_PATH = Path(env("SETTINGS") or Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "rolehop/settings.toml")

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from typing import TextIO
 
@@ -66,6 +67,7 @@ def paint(text: str, kind: str, stream: TextIO | None = None) -> str:
 def echo(text: str = "", *, err: bool = False) -> None:
     """Print a line; a leading ✓ / ✗ / ! / → gets its color when writing to a terminal."""
     stream = sys.stderr if err else sys.stdout
+    text = clean(text)
     stripped = text.lstrip()
     lead = text[: len(text) - len(stripped)]
     for kind in ("ok", "error", "warn", "next"):
@@ -85,6 +87,7 @@ def item(kind: str, name: str, detail: str, fix: str = "", *, width: int = 0, er
                 → run: rolehop login personal
     """
     stream = sys.stderr if err else sys.stdout
+    name, detail, fix = clean(name), clean(detail), clean(fix)
     pad = max(width, len(name))
     if kind == "info":  # secondary facts (· direnv  not installed) are dimmed, never green
         detail = paint(detail, "dim", stream)
@@ -97,7 +100,7 @@ def item(kind: str, name: str, detail: str, fix: str = "", *, width: int = 0, er
 def fix(text: str, *, indent: int = 0, err: bool = False) -> None:
     """The next step, on its own line: "→ run: rolehop sync". Same look everywhere."""
     stream = sys.stderr if err else sys.stdout
-    print(" " * indent + paint(symbol("next", stream) + " " + text, "next", stream), file=stream)
+    print(" " * indent + paint(symbol("next", stream) + " " + clean(text), "next", stream), file=stream)
 
 
 def dry_run_footer(command: str) -> None:
@@ -125,10 +128,23 @@ def short(path: object) -> str:
 def hint(text: str, *, err: bool = False) -> None:
     """Secondary, dimmed line (a tip, never required to act on)."""
     stream = sys.stderr if err else sys.stdout
-    print(paint(text, "dim", stream), file=stream)
+    print(paint(clean(text), "dim", stream), file=stream)
 
 
 def debug(message: str) -> None:
     """Print a debug line to stderr when verbose output is on. Never pass secrets here."""
     if VERBOSE:
-        print(f"[debug] {message}", file=sys.stderr)
+        print(f"[debug] {clean(message)}", file=sys.stderr)
+
+
+# C0 and C1 control characters (escape sequences, bell, carriage return…) and the invisible bidirectional controls that
+# can make text read differently from what it is. Tabs and newlines stay.
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+def clean(text: str) -> str:
+    """Make a string safe to print: text from AWS, the access portal or a file cannot drive the terminal.
+
+    Every ui output function applies it before adding rolehop's own colors.
+    """
+    return _CONTROL.sub("?", text)
