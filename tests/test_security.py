@@ -730,6 +730,17 @@ def test_commands_with_too_many_parts_fail_closed(sample, capsys, command):
     assert hooks.aws_use("true;" * 4_001) == ""
 
 
+@pytest.mark.parametrize("command", ["echo " + "$(" * 4_001 + "aws configure export-credentials",
+                                     "echo " + "`" * 4_001 + "aws configure export-credentials",
+                                     "eval " * 201 + "aws configure export-credentials"])
+def test_deeply_nested_commands_are_checked_as_text(sample, capsys, command):
+    """Threat: substitutions and eval are parsed again at each level; thousands of them near the length limit kept
+    the guard close to the hook's timeout under load (found by the timing check of 1.10.3)."""
+    assert hooks._too_big(command)
+    assert guard(capsys, command)[0] == 2
+    assert not hooks._too_big("echo $(date) `whoami` && eval \"$(direnv hook zsh)\"")
+
+
 def test_guard_also_covers_the_monitor_tool(sample, capsys):
     """Claude Code's Monitor tool runs shell commands too."""
     assert guard(capsys, "cat ~/.aws/sso/cache/x.json", tool="Monitor")[0] == 2

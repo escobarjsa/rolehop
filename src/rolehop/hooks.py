@@ -47,6 +47,7 @@ PROFILE_FLAG_RE = re.compile(r"""--profile[ =]["']?([A-Za-z0-9_.-]+)""")
 ORG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 MAX_COMMAND = 32_000       # longer commands are only searched as text (parsing them could pass the hook's timeout)
 MAX_SEGMENTS = 4_000       # commands with more separators than this are only searched as text, like long ones
+MAX_EVALS = 200            # likewise for eval, which parses the rest of the line again at each level
 MAX_DEPTH = 6              # nested bash -c / eval levels that are parsed (deeper: only the text is checked)
 PUNCTUATION = "();<>|&\n`"
 SEPARATOR_CHARS = set(";&|()\n`")
@@ -354,7 +355,9 @@ def _command(words: list[str], here: list[str], redirects: list[tuple[str, str]]
 
 def _too_big(cmd: str) -> bool:
     """Too long, or too many commands, to parse within the hook's timeout: then only the text is searched."""
-    return len(cmd) > MAX_COMMAND or sum(map(cmd.count, ";&|\n")) > MAX_SEGMENTS
+    # Separators and substitutions each start a command; every eval level parses the rest of the line again.
+    return (len(cmd) > MAX_COMMAND or sum(map(cmd.count, ";&|\n(`")) > MAX_SEGMENTS
+            or cmd.count("eval") > MAX_EVALS)
 
 
 def commands(cmd: str) -> list[tuple[str, str, list[str]]]:

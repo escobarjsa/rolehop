@@ -3,6 +3,15 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+- Commands with more than 4,000 substitutions (`$(`, backticks) or more than 200 `eval`s are checked as text, like long ones: each level is parsed again, and under load such commands came close to the hook timeout.
+
+### Tests
+- `tests/test_release.py` checks that the version agrees in `pyproject.toml`, the package, `uv.lock`, the install examples and the CHANGELOG.
+- A test keeps `rolehop agent install` from ever enabling an agent sandbox.
+
 ## [1.10.3] - 2026-12-24
 
 Fixes for everything an independent audit of 1.10.2 found, including two regressions it introduced. Each one has tests in `tests/test_security.py`.
