@@ -159,3 +159,14 @@ def test_hook_formats_per_agent(sample, capsys):
     hooks.post_tool("gemini", json.dumps({"tool_name": "run_shell_command", "tool_input": {"command": "aws s3 ls"},
                                           "tool_response": {"llmContent": expired}}))
     assert json.loads(capsys.readouterr().out)["hookSpecificOutput"]["hookEventName"] == "AfterTool"
+
+
+def test_install_never_turns_on_an_agent_sandbox(home):
+    """Design decision (1.10.3): not every agent has a sandbox, and Claude Code's hides ~/.aws, which would break the
+    agent's own AWS commands. rolehop documents the sandbox as an option and never enables or configures it."""
+    install(home, *agents.AGENTS)
+    for path in home.rglob("*.json"):
+        text = path.read_text().lower()
+        assert "sandbox" not in text, path
+    settings = home / ".claude/settings.json"
+    assert "sandbox" not in json.loads(settings.read_text())

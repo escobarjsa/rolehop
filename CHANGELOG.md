@@ -3,6 +3,30 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.4] - 2026-12-24
+
+Fixes for everything an independent audit of 1.10.3 found that a command-line guard can reach. Each one has tests in `tests/test_security.py`.
+
+### Security
+- **Here-documents could hide the rest of a command.** A delimiter quoted mid-word (`<<E"OF"`) was misread, so everything after it was skipped. The guard now reads the delimiter like the shell, checks the body as commands when the delimiter line never comes or when the body goes to a pipe or a process substitution (`> >(bash)`).
+- **The guard and the shell disagreed about quotes and comments.** `$'…'` strings (with `\'` inside) are decoded like bash does, `#` after `@(`, `*(` or `name(` (extended globs, zsh qualifiers) is no longer taken as a comment, and a quote left open is refused when the command mentions AWS or a protected file.
+- **Text checks could take quadratic time** on crafted input (`.a.a.a…`, `${${…`, `{{{…`, `rolehop rolehop …`), long enough to pass the hook timeout, after which agents run the command. Every pattern is linear now, and timing tests cover those shapes at 30 KB to 400 KB.
+- **The LocalStack exemption could still send the SSO token elsewhere.** It now applies per `aws` call: only with keys set on the command line or `--no-sign-request`, never with `--profile` (which makes the CLI use SSO anyway), and never for other programs. A key mentioned in `echo` no longer counts.
+- **File edit tools are guarded.** Claude Code's Edit, Write, MultiEdit and NotebookEdit and Codex's `apply_patch` go through the guard, which refuses edits to `~/.aws`, the agents' settings, hooks and rules (project `.claude/settings*.json` included), shell startup files, direnv's approvals and rolehop's own files. New deny rules cover `~/.local/bin/rolehop` and `awslogin`.
+- **Protected paths hidden in variables or options are refused:** assignments (`f=~/.aws/credentials; cat $f`), directory options (`env -C`, `--chdir`, `uv run --directory`, `tar -C`), here-strings (`xargs cat <<< …`), printed text that is reused (`echo … | xargs cat`, `printf -v`), `cd` options, `cd -`, a `cd` to a variable and `CDPATH`, names built anywhere in a path (`cd ~ && cat .{aws,x}/credentials`) and POSIX classes (`.a[[:alpha:]]s`).
+- **`aws`, `rolehop` and `direnv` subcommands or options built at run time are refused** (`aws sso $l`, `aws configure export-$c`, `aws {--debug,sts} …`, `-$x`, `D=--debug`), and so are `aws iam update-login-profile`, `reset-service-specific-credential` and a bare `aws configure`. Self-protection commands are found behind unknown wrappers too (`fakeroot rolehop agent uninstall`, `ssh host rolehop uninstall`).
+- On Codex, programs that run lines read later are refused: `source /dev/stdin`, `while read l; do eval "$l"; done`, `xargs sh -c`, `awk '{system($0)}'`, `perl -ne 'system $_'`, `python -c 'exec(input())'`, `gdb`, `rlwrap`.
+- rolehop's own `aws` processes drop `AWS_DATA_PATH`, which could replace the SSO endpoint rules.
+- More invisible characters are rejected in `orgs.toml` and removed from output: U+00AD, U+034F, U+061C, U+180E, U+2060-U+2064, U+FEFF and tag characters.
+- Commands with more than 4,000 substitutions (`$(`, backticks) or more than 200 `eval`s are checked as text, like long ones: each level is parsed again, and under load such commands came close to the hook timeout.
+
+### Fixed
+- The guard no longer blocks searches for variable names (`grep -rn AWS_ENDPOINT_URL src`, `git grep`, `rg`, `git log --grep`), messages read from a here-document (`git commit -F -`, `gh … --body-file -`), `sed` expressions such as `s/.*/x/` (a `.*` part looked like `~/.a*`), or JSON arguments to `aws`.
+
+### Tests
+- `tests/test_release.py` checks that the version agrees in `pyproject.toml`, the package, `uv.lock`, the install examples and the CHANGELOG.
+- A test keeps `rolehop agent install` from ever enabling an agent sandbox.
+
 ## [1.10.3] - 2026-12-24
 
 Fixes for everything an independent audit of 1.10.2 found, including two regressions it introduced. Each one has tests in `tests/test_security.py`.

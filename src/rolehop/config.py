@@ -14,8 +14,10 @@ from rolehop.i18n import _
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 # Values written to ~/.aws/config: no whitespace, control, invisible or bidirectional characters, brackets or comments.
-VAL_RE = re.compile(r"^[^\s\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\[\]#;]+$")
-URL_RE = re.compile(r"^https://[A-Za-z0-9.-]+(:\d+)?(/[^\s\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\[\]#;]*)?$")
+# Invisible and bidirectional characters: a name that looks right but is not.
+INVISIBLE = r"\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\U000e0000-\U000e007f"
+VAL_RE = re.compile(r"^[^\s\x00-\x1f\x7f-\x9f" + INVISIBLE + r"\[\]#;]+$")
+URL_RE = re.compile(r"^https://[A-Za-z0-9.-]+(:\d+)?(/[^\s\x00-\x1f\x7f-\x9f" + INVISIBLE + r"\[\]#;]*)?$")
 # Hosts of the AWS access portal (classic, GovCloud and dual-stack endpoints).
 AWS_PORTAL_HOST_RE = re.compile(r"^(?:[a-z0-9-]+\.)+(?:awsapps\.com|app\.aws)$")
 

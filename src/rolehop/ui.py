@@ -139,7 +139,9 @@ def debug(message: str) -> None:
 
 # C0 and C1 control characters (escape sequences, bell, carriage return…) and the invisible bidirectional controls that
 # can make text read differently from what it is. Tabs and newlines stay.
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
+# Control characters, plus invisible and bidirectional ones (soft hyphen, joiners, marks, BOM, tag characters).
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064"
+                      r"\u2066-\u2069\ufeff\U000e0000-\U000e007f]")
 
 
 def clean(text: str) -> str:

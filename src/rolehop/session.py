@@ -55,7 +55,8 @@ def aws_env() -> dict[str, str]:
     """Environment for the aws processes rolehop starts: without endpoint overrides, which would receive the SSO token
     (AWS_ENDPOINT_URL_SSO points GetRoleCredentials, and so the bearer token, at any server)."""
     import os
-    env = {k: v for k, v in os.environ.items() if not k.startswith("AWS_ENDPOINT_URL")}
+    # AWS_DATA_PATH can replace the SSO endpoint rules with its own: the same effect as an endpoint override.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("AWS_ENDPOINT_URL") and k != "AWS_DATA_PATH"}
     return env | {"AWS_IGNORE_CONFIGURED_ENDPOINT_URLS": "true"}  # nor endpoint_url from ~/.aws/config
 
 
