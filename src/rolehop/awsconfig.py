@@ -19,31 +19,45 @@ def end_marker(org: str) -> str:
     return f"# <<< rolehop:{org} <<<"
 
 
+def _value(value: object) -> str:
+    """A value for ~/.aws/config: one word with no whitespace, control, bracket or comment character, whatever its origin.
+
+    A second line of defense after orgs.toml validation: a value can never add a line such as credential_process.
+    """
+    text = str(value)
+    if not config.VAL_RE.fullmatch(text):
+        raise errors.ConfigError(_("refusing to write {value} to {path}: not a single safe value",
+                                   value=repr(text), path=ui.short(paths.AWS_CONFIG)))
+    return text
+
+
 def render_block(org: dict) -> str:
     """Render an org's managed block (sso-session plus profiles) for ~/.aws/config."""
     n = org["name"]
-    out = [begin_marker(n), f"[sso-session {n}]",
-           f"sso_start_url = {org['start_url']}",
-           f"sso_region = {org['sso_region']}",
+    out = [begin_marker(n), f"[sso-session {_value(n)}]",
+           f"sso_start_url = {_value(org['start_url'])}",
+           f"sso_region = {_value(org['sso_region'])}",
            "sso_registration_scopes = sso:account:access", ""]
     for acc in org["accounts"]:
         for key, ps in config.role_pairs(org, acc):
-            out += [f"[profile {n}-{acc['name']}-{key}]",
-                    f"sso_session = {n}",
-                    f"sso_account_id = {acc['id']}",
-                    f"sso_role_name = {ps}",
-                    f"region = {acc.get('region', org['region'])}", ""]
+            profile = f"{n}-{acc['name']}-{key}"
+            out += [f"[profile {_value(profile)}]",
+                    f"sso_session = {_value(n)}",
+                    f"sso_account_id = {_value(acc['id'])}",
+                    f"sso_role_name = {_value(ps)}",
+                    f"region = {_value(acc.get('region', org['region']))}", ""]
     for ar in org["assume_roles"]:
         src = f"{n}-{ar['source']}"
-        out += [f"[profile {n}-{ar['name']}]",
-                f"role_arn = {ar['role_arn']}",
-                f"source_profile = {src}",
-                f"role_session_name = rolehop-{n}-{ar['name']}"]
+        profile, session_name = f"{n}-{ar['name']}", f"rolehop-{n}-{ar['name']}"
+        out += [f"[profile {_value(profile)}]",
+                f"role_arn = {_value(ar['role_arn'])}",
+                f"source_profile = {_value(src)}",
+                f"role_session_name = {_value(session_name)}"]
         if ar.get("external_id"):
-            out.append(f"external_id = {ar['external_id']}")
+            out.append(f"external_id = {_value(ar['external_id'])}")
         if ar.get("duration_seconds"):
-            out.append(f"duration_seconds = {int(ar['duration_seconds'])}")
-        out += [f"region = {ar.get('region', org['region'])}", ""]
+            out.append(f"duration_seconds = {_value(int(ar['duration_seconds']))}")
+        out += [f"region = {_value(ar.get('region', org['region']))}", ""]
     if out[-1] == "":
         out.pop()
     out.append(end_marker(n))

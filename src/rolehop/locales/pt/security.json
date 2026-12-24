@@ -1,6 +1,7 @@
 {
-  "ROLEHOP_PORTAL_ENDPOINT may only point to this computer (it is meant for tests), so it is ignored and nothing was sent. Unset it.": "ROLEHOP_PORTAL_ENDPOINT só pode apontar para este computador (é para testes), então foi ignorada e nada foi enviado. Remova-a.",
-  "ROLEHOP_RELEASES_URL may only point to this computer (it is meant for tests). Unset it.": "ROLEHOP_RELEASES_URL só pode apontar para este computador (é para testes). Remova-a.",
+  "[{org}] invalid region in assume_roles {name}: {value}": "[{org}] região inválida em assume_roles {name}: {value}",
+  "download {name} and SHA256SUMS from {url}, check them with: {check}, then install the file": "baixe {name} e SHA256SUMS de {url}, confira-os com: {check} e depois instale o arquivo",
+  "refusing to write {value} to {path}: not a single safe value": "recusado escrever {value} em {path}: não é um valor único e seguro",
   "the release has no wheel to verify": "a versão não tem um wheel para verificar",
   "unexpected download address {url}; refusing it": "endereço de download inesperado {url}; recusado",
   "unexpected file in the release: {name}; refusing it": "arquivo inesperado na versão: {name}; recusado",

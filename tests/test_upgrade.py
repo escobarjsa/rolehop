@@ -34,7 +34,7 @@ def server(monkeypatch):
     srv = HTTPServer(("127.0.0.1", 0), Releases)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_port}"
-    monkeypatch.setenv("ROLEHOP_RELEASES_URL", f"{base}/latest")
+    monkeypatch.setattr(upgrade, "FEED_FOR_TESTS", f"{base}/latest")
     calls: list[list[str]] = []
 
     def fake_run(cmd):
@@ -146,13 +146,15 @@ def test_without_wheel_nothing_is_installed(server, monkeypatch):
     assert calls == []
 
 
-def test_unknown_installer_prints_command(server, monkeypatch, capsys):
+def test_unknown_installer_explains_a_verified_manual_install(server, monkeypatch, capsys):
+    """Never suggest installing straight from a URL: that would skip the checksum check."""
     base, calls = server
     monkeypatch.setattr(upgrade, "__version__", "1.3.1")
     monkeypatch.setattr(upgrade, "installer", lambda: None)
     publish(base, "v1.4.0")
     assert upgrade.cmd_upgrade(args()) == 1
-    assert "uv tool install --force http" in capsys.readouterr().out and calls == []
+    out = capsys.readouterr().out
+    assert "sha256sum -c SHA256SUMS" in out and "install --force http" not in out and calls == []
 
 
 def test_no_releases_yet(server, capsys):

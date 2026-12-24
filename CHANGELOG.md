@@ -3,6 +3,30 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.2] - 2026-12-24
+
+Fixes for everything an independent audit of 1.10.1 found. Each one has tests in `tests/test_security.py`.
+
+### Security
+- **`orgs.toml` could inject lines into `~/.aws/config`** through the `region` of an `[[org.assume_roles]]` entry, which was not validated: a shared `orgs.toml` could add `credential_process` (runs a command) or `endpoint_url` (sends the SSO token elsewhere). The field is now validated, and every value and section name written to `~/.aws/config` is checked again before writing, whatever its origin.
+- The SSO token could still be redirected through configuration. The guard now refuses `aws configure set`/`import`, any change to `~/.aws/config` (redirections, `tee`, `sed -i`, editors, copying over it) and `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE` or `AWS_DATA_PATH`. It finds endpoint and certificate variables wherever they are set (quoted names, `export`, `printf -v`, written to `~/.zshenv` or `$CLAUDE_ENV_FILE`), for any program. rolehop's own `aws` processes also ignore `endpoint_url` from `~/.aws/config`.
+- There is no environment variable to change the access-portal address or the release feed anymore: `ROLEHOP_PORTAL_ENDPOINT` and `ROLEHOP_RELEASES_URL` are ignored, so not even a local process can receive the token or choose the wheel. The test suite injects its mock servers directly.
+- A path-matching pattern took quadratic time: a 99,000-character command could keep the guard busy for over a minute, longer than the hook timeout, and agents then run the command. Path matching is now linear, each command is preprocessed and tokenized once, timing tests cover inputs from 30 KB to 2 MB, and commands over 32,000 characters are refused when they mention AWS instead of being allowed.
+- `aws --deb` and other abbreviations of `--debug` are blocked, in the guard and in the deny rules.
+- The guard now reads more of bash correctly: line continuations inside words, comments, here-document markers in quotes or comments, here-documents fed to `source` or to a shell without a space (`bash<<EOF`), file-descriptor redirections (`2>&1 aws …`), `$'…'` and `${…}`/`$()` inside words, `$(…)` inside double quotes, backticks and brace expansion as the command, process substitution `<(…)`/`>(…)`, functions, `env -S`, and nesting beyond six levels. When part of a command is built at run time, its text is checked instead, including inline `python -c`, `node -e` and `perl -e` code.
+- More ways into `~/.aws` are refused: input redirections (`< ~/.aws/credentials`), `find ~/.aws/sso …`, file names produced by `ls` inside a substitution, and paths built at run time (`~/$d/credentials`, `~/.a${x}ws`, `~/.{aws,x}`, `cd "$(echo ~/.aws)"`).
+- `direnv permit`, `direnv grant` and `direnv edit` (which approve an `.envrc` like `direnv allow`) are refused.
+- Commands that create credentials are refused: `aws iam create-access-key`, `aws sts assume-role` (and its SAML and web-identity forms), `get-session-token`, `get-federation-token`, `cognito-identity get-credentials-for-identity`. So are the new sign-in commands `aws login` and `aws configure sso-session`. More wrappers are understood: `uvx --from`, `pipx run --spec`, `python -I -m awscli`, `env -C`, `exec -a`, `ionice`, `chrt`, `taskset`, `strace`, `ltrace`, `unshare`, `nsenter`, `firejail`, `gdb`, `valgrind`; `tmux`, `screen`, `at` and `systemd-run` are checked as text.
+- On Codex, interactive shells and interpreters started with no script are refused: Codex can type into a running program (`write_stdin`) without any hook.
+- The guard protects itself: `rolehop agent uninstall`, `rolehop uninstall`, `rolehop hook` and writes to the agents' settings, hooks or rules files are refused, with matching deny rules.
+- `rolehop upgrade` checks download addresses exactly (scheme, host, path, `..` encoded or not), and when it cannot install by itself it explains how to verify the file by hand instead of suggesting an unverified install.
+- Only rolehop's own hook commands (`<path>/rolehop hook …`) are replaced or removed in agent settings; a user's hook that merely mentions rolehop stays.
+- `settings.toml` is written atomically and keeps a symlink.
+
+### Fixed
+- The guard no longer blocks LocalStack (`AWS_ENDPOINT_URL=http://localhost:4566`), proxies (`HTTPS_PROXY=… terraform plan`), `aws configure get credential_process`, `xargs` pipelines that only search for text, paths mentioned in commit messages, PR bodies or `echo`, nor `aws s3 sync --delete`.
+- The Claude Code deny rule `Bash(aws configure get *)`, which also blocked `aws configure get region`, is replaced by rules for secret keys only, when rolehop recorded that it added it.
+
 ## [1.10.1] - 2026-12-24
 
 Fixes for everything an independent audit of 1.10.0 found. Each one has tests in `tests/test_security.py`.

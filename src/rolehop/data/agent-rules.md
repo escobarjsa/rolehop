@@ -17,8 +17,10 @@ The user works with multiple AWS IAM Identity Center organizations managed by **
 
 - Reading `~/.aws`, pasting or exporting keys (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`), or asking the user for the portal's "access keys".
 - Using `aws configure export-credentials`, `aws configure get`, `aws sso get-role-credentials`, `assume` or `granted`.
-- Running `aws` with `--debug`: it prints the SSO token and credentials. Pointing AWS tools at another endpoint, proxy or certificate (`AWS_ENDPOINT_URL*`, `HTTPS_PROXY`, `AWS_CA_BUNDLE`, `SSL_CERT_FILE`).
-- Running `direnv allow` (the user approves `.envrc` files).
+- Running `aws` with `--debug` (or an abbreviation such as `--deb`): it prints the SSO token and credentials. Creating credentials (`aws iam create-access-key`, `aws sts assume-role`, `aws sts get-session-token`).
+- Changing `~/.aws/config` (`aws configure set`, editing the file) or pointing AWS tools at another endpoint, configuration or certificate (`AWS_ENDPOINT_URL*`, `AWS_CONFIG_FILE`, `AWS_CA_BUNDLE`, `SSL_CERT_FILE`).
+- Changing the agent's hooks, rules or permissions, or running `rolehop agent uninstall`, `rolehop uninstall` or `rolehop hook`.
+- Running `direnv allow`, `direnv permit`, `direnv grant` or `direnv edit` (the user approves `.envrc` files).
 - Running `awslogin`, `rolehop login`, `aws sso login` or `rolehop run --login` yourself: they require the user in the browser.
 
 ## When the session expires

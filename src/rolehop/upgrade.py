@@ -38,10 +38,27 @@ def _parse(version: str) -> tuple[int, ...]:
     return tuple(int(n) for n in nums) + (0,) * (3 - len(nums))
 
 
+# The test suite points this at its local mock release feed. No environment variable: whoever serves the feed would choose
+# the wheel and its checksums.
+FEED_FOR_TESTS: str | None = None
+
+
 def _check_source(url: str, local_feed: bool) -> None:
     """Accept only this project's release downloads (or, for the test suite, files served on this computer)."""
-    if url.startswith(DOWNLOADS) or (local_feed and paths.is_local_url(url)):
-        return
+    from urllib.parse import unquote, urlsplit
+    try:
+        parts = urlsplit(url)
+        parts.port  # noqa: B018 - raises ValueError for a malformed port
+    except ValueError:
+        parts = None
+    if parts is not None:
+        path = unquote(parts.path)
+        if (parts.scheme == "https" and parts.hostname == "github.com" and parts.port is None and "@" not in parts.netloc
+                and path.startswith(f"/{REPO}/releases/download/") and ".." not in path.split("/")
+                and not parts.query and not parts.fragment):
+            return
+        if local_feed and paths.is_local_url(url):
+            return
     raise VerificationError(_("unexpected download address {url}; refusing it", url=url))
 
 
@@ -57,9 +74,9 @@ def _get(url: str, accept: str = "application/octet-stream") -> bytes:
 
 def latest_release() -> dict:
     """Latest release metadata: tag, version, page URL, wheel URL, wheel digest and SHA256SUMS URL."""
-    feed = os.environ.get("ROLEHOP_RELEASES_URL")
-    if feed and not paths.is_local_url(feed):  # whoever serves the feed would choose the wheel and its checksums
-        raise VerificationError(_("ROLEHOP_RELEASES_URL may only point to this computer (it is meant for tests). Unset it."))
+    feed = FEED_FOR_TESTS
+    if feed and not paths.is_local_url(feed):
+        raise VerificationError("the test feed must be on this computer")
     data = json.loads(_get(feed or API, accept="application/vnd.github+json"))
     tag = data.get("tag_name") or ""
     if tag and not re.fullmatch(r"v\d+\.\d+\.\d+", tag):  # it becomes part of a version and a git reference
@@ -184,7 +201,9 @@ def cmd_upgrade(args) -> int:
         cmd = upgrade_command(source, tool)
         if cmd is None:
             ui.echo("! " + _("Could not detect the installer (uv or pipx), so the upgrade cannot run automatically."))
-            ui.fix(_("run: {cmd}", cmd=f"uv tool install --force {source}"), indent=2)
+            # Never suggest installing straight from a URL: that skips the checksum check.
+            ui.fix(_("download {name} and SHA256SUMS from {url}, check them with: {check}, then install the file",
+                     name=rel["wheel_name"], url=rel["url"], check="sha256sum -c SHA256SUMS --ignore-missing"), indent=2)
             return 0 if args.check else 1
         ui.fix(_("run: {cmd}", cmd="rolehop upgrade"), indent=2)
         ui.hint("    " + _("It installs {name} after verifying its checksum.", name=rel["wheel_name"]))

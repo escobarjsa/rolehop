@@ -59,14 +59,18 @@ def cached_token(session_name: str, margin: int = 0) -> str:
     return token
 
 
+# The test suite points this at its local mock portal. There is deliberately no environment variable for it: one could be
+# set by a repository's .envrc or by an agent, and the bearer token would go wherever it says.
+ENDPOINT_FOR_TESTS: str | None = None
+
+
 def portal_get(region: str, path: str, token: str, params: dict) -> dict:
     import urllib.error
     import urllib.parse
     import urllib.request
-    override = paths.env("PORTAL_ENDPOINT")
-    if override and not paths.is_local_url(override):  # the bearer token would go to that server
-        raise errors.PortalError(_("ROLEHOP_PORTAL_ENDPOINT may only point to this computer (it is meant for tests), "
-                                   "so it is ignored and nothing was sent. Unset it."))
+    override = ENDPOINT_FOR_TESTS
+    if override and not paths.is_local_url(override):  # set by the test suite only, never from the environment
+        raise errors.PortalError("the test endpoint must be on this computer")
     base = override or f"https://portal.sso.{region}.amazonaws.com"
     url = f"{base}{path}?{urllib.parse.urlencode(params)}"
     req = urllib.request.Request(url, headers={"x-amz-sso_bearer_token": token, "Accept": "application/json"})

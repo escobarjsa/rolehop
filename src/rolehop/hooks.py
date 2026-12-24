@@ -25,20 +25,24 @@ PYTHON_RE = re.compile(r"^python[\d.]*$")
 KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "}", "done", "fi"}
 # Programs that run another program, given as their arguments.
 WRAPPERS = {"sudo", "doas", "env", "time", "nice", "nohup", "timeout", "stdbuf", "setsid", "command", "builtin", "exec",
-            "noglob", "xargs", "parallel", "watch", "npx", "bunx", "uvx", "busybox", "unbuffer", "chronic", "flock"}
+            "noglob", "xargs", "parallel", "watch", "npx", "bunx", "uvx", "busybox", "unbuffer", "chronic", "flock",
+            "ionice", "chrt", "taskset", "strace", "ltrace", "unshare", "nsenter", "firejail", "gdb", "valgrind", "proot"}
+DEFERRED = {"tmux", "screen", "at", "batch", "systemd-run", "coproc", "dtach", "abduco"}  # run a command given as text
+INTERPRETERS = {"node", "ruby", "perl", "php", "lua", "bun", "deno"}
+DYNAMIC_CHARS = set("$`{}")
 FED_BY_STDIN = {"xargs", "parallel"}  # the command's arguments come from the previous command's output
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "mksh", "ash", "fish", "script"}  # script -c CMD runs a shell too
 RUNNERS = {"uv": {"run"}, "poetry": {"run"}, "pipenv": {"run"}, "npm": {"exec", "x"}, "pnpm": {"exec", "dlx"},
            "yarn": {"exec", "dlx"}, "mise": {"exec", "x"}, "direnv": {"exec"}, "pipx": {"run"}}
-VALUE_OPTIONS = {"-u", "-g", "-n", "-s", "-k", "-p", "-I", "-L", "-P", "--user", "--group", "--signal", "--with",
-                 "--extra", "--package", "--project", "--directory"}
+VALUE_OPTIONS = {"-u", "-g", "-n", "-s", "-k", "-p", "-I", "-L", "-P", "-C", "-a", "-c", "--user", "--group", "--signal",
+                 "--with", "--extra", "--package", "--project", "--directory", "--from", "--spec", "--chdir", "--cpu-list"}
 ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 DURATION_RE = re.compile(r"^\d+(\.\d+)?[smhd]?$")
 PROFILE_RE = re.compile(r"""AWS_PROFILE=["']?([A-Za-z0-9_.-]+)""")
 PROFILE_FLAG_RE = re.compile(r"""--profile[ =]["']?([A-Za-z0-9_.-]+)""")
 ORG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
-MAX_COMMAND = 100_000      # longer commands are only searched as text (parsing them could pass the hook's timeout)
-MAX_DEPTH = 4              # nested bash -c / eval levels that are parsed
+MAX_COMMAND = 32_000       # longer commands are only searched as text (parsing them could pass the hook's timeout)
+MAX_DEPTH = 6              # nested bash -c / eval levels that are parsed (deeper: only the text is checked)
 PUNCTUATION = "();<>|&\n`"
 SEPARATOR_CHARS = set(";&|()\n`")
 REDIRECT_CHARS = set("<>&")
@@ -71,7 +75,7 @@ def _tokens(cmd: str) -> list[str]:
     lexer = shlex.shlex(cmd, posix=True, punctuation_chars=PUNCTUATION)
     lexer.whitespace = " \t\r"  # newlines separate commands
     lexer.whitespace_split = True
-    lexer.commenters = ""      # a comment would also swallow the newline that ends it
+    lexer.commenters = ""      # comments are removed by _preprocess, which knows about quotes
     try:
         return list(lexer)
     except ValueError:
@@ -79,89 +83,231 @@ def _tokens(cmd: str) -> list[str]:
         return [w.replace("'", "").replace('"', "").replace("\\", "") for w in spaced.split()]
 
 
-def _drop_heredocs(cmd: str) -> str:
-    """Remove here-document bodies (text written to a file), unless a shell runs them."""
-    if "<<" not in cmd:
-        return cmd
-    lines, out, i = cmd.split("\n"), [], 0
-    while i < len(lines):
-        line = lines[i]
-        out.append(line)
-        i += 1
-        match = HEREDOC_RE.search(line)
-        if not match:
+def _writes_only(owner: str) -> bool:
+    """True if the command that owns a here-document only writes it somewhere (`cat > notes.md <<EOF`)."""
+    words = owner.split()
+    return bool(words) and _program(words[0]) in ("cat", "tee")
+
+
+def _preprocess(cmd: str) -> str:
+    """Join line continuations, drop comments, and drop here-document bodies that are only written to a file.
+
+    One linear pass with a stack of contexts (quotes, `$(…)`), so `echo "<<EOF"` or `# see <<EOF` start nothing, while
+    `git commit -m "$(cat <<'EOF' … EOF)"` is understood. Bodies fed to a shell, `source` or a pipe stay as commands.
+    """
+    cmd = cmd.replace("\\\n", "")  # bash joins the two lines, even inside a word
+    out: list[str] = []
+    line: list[str] = []           # the current output line
+    line_len = 0                   # its length
+    owner_start = 0                # where the current simple command starts in `line`
+    stack = [""]                   # "" code, "'" or '"' quoted, "(" inside $( … ) or ( … )
+    pending: list[tuple[str, bool, bool, int]] = []  # delimiter, <<-, only written, offset in `line`
+    i, n = 0, len(cmd)
+
+    def emit(text: str) -> None:
+        nonlocal line_len
+        out.append(text)
+        line.append(text)
+        line_len += len(text)
+
+    while i < n:
+        c, top = cmd[i], stack[-1]
+        if top == "'":
+            if c == "'":
+                stack.pop()
+        elif top == '"':
+            if c == "\\" and i + 1 < n:
+                emit(cmd[i:i + 2])
+                i += 2
+                continue
+            if c == '"':
+                stack.pop()
+            elif cmd.startswith("$(", i):
+                stack.append("(")
+                emit("$(")
+                i += 2
+                owner_start = line_len
+                continue
+        elif c == "\\" and i + 1 < n:
+            emit(cmd[i:i + 2])
+            i += 2
             continue
-        end, body = match.group(3), []
-        while i < len(lines) and (lines[i].lstrip("\t") if match.group(1) else lines[i]) != end:
-            body.append(lines[i])
+        elif c in "'\"":
+            stack.append(c)
+        elif c == "(":
+            stack.append("(")
+            emit(c)
             i += 1
-        i += 1  # the closing delimiter
-        if any(_program(w) in SHELLS for w in re.split(r"[\s|;&]+", line)):
-            out += body
-    return "\n".join(out)
+            owner_start = line_len
+            continue
+        elif c == ")" and top == "(":
+            stack.pop()
+        elif c in ";&|":
+            emit(c)
+            i += 1
+            owner_start = line_len
+            continue
+        elif c == "#" and (i == 0 or cmd[i - 1] in " \t\n;&|()"):
+            end = cmd.find("\n", i)
+            i = n if end == -1 else end
+            continue
+        elif c == "<" and cmd.startswith("<<", i) and not cmd.startswith("<<<", i) and (i == 0 or cmd[i - 1] != "<"):
+            match = HEREDOC_RE.match(cmd, i) if len(pending) < 10 else None
+            if match:
+                offset = line_len
+                owner = "".join(line)[owner_start:]
+                pending.append((match.group(3), bool(match.group(1)), _writes_only(owner), offset))
+                emit(cmd[i:match.end()])
+                i = match.end()
+                continue
+        if c == "\n" and top not in ("'", '"'):
+            emit("\n")
+            i += 1
+            text = "".join(line)
+            for delimiter, dash, written, offset in pending:
+                body_end = i
+                while body_end <= n:  # find the delimiter line
+                    end = cmd.find("\n", body_end)
+                    end = n if end == -1 else end
+                    if (cmd[body_end:end].lstrip("\t") if dash else cmd[body_end:end]) == delimiter:
+                        break
+                    if end == n:
+                        body_end = n
+                        break
+                    body_end = end + 1
+                if written and "|" not in text[offset:]:  # `cat <<EOF | bash` still runs it
+                    i = min(cmd.find("\n", body_end) + 1 or n, n) if body_end < n else n
+            pending = []
+            line, line_len, owner_start = [], 0, 0
+            continue
+        emit(c)
+        i += 1
+    return "".join(out)
 
 
-# A parsed command: (word as written, program, its arguments, dynamic). "dynamic" means the arguments cannot be read
-# from the command line (a program in a variable, a shell reading stdin, xargs…).
-Command = tuple[str, str, list[str], bool]
+def _substitutions(word: str) -> list[str]:
+    """The commands inside `$(...)` and backticks of one word (they survive in double quotes)."""
+    found: list[str] = []
+    start = word.find("$(")
+    while start != -1 and len(found) < 20:
+        depth, end = 0, len(word)
+        for k in range(start + 1, len(word)):
+            if word[k] == "(":
+                depth += 1
+            elif word[k] == ")":
+                depth -= 1
+                if depth == 0:
+                    end = k
+                    break
+        found.append(word[start + 2:end])
+        start = word.find("$(", end)
+    if "`" in word:
+        found += word.split("`")[1:40:2]
+    return found
 
 
-def _parse(cmd: str, depth: int = 0) -> list[Command]:
-    if depth > MAX_DEPTH:
-        return [("", "", [], True)]
-    tokens = _tokens(_drop_heredocs(cmd.replace("\\\n", " ")))
+# A parsed command: (word as written, program, its arguments, dynamic, redirections). "dynamic" means what runs cannot be
+# read from the command line (a program in a variable, a shell reading stdin, an inline script, xargs…). Redirections are
+# (operator, target) pairs.
+Command = tuple[str, str, list[str], bool, list[tuple[str, str]]]
+UNKNOWN: Command = ("", "", [], True, [])
+
+
+def _parse(cmd: str, depth: int = 0, tokens: list[str] | None = None) -> list[Command]:
+    if depth > MAX_DEPTH:  # too deep to follow: say so, so that the text is checked instead
+        return [UNKNOWN]
+    if tokens is None:
+        tokens = _tokens(_preprocess(cmd) if depth == 0 else cmd)
     found: list[Command] = []
     words: list[str] = []
     here: list[str] = []
+    redirects: list[tuple[str, str]] = []
+
+    def flush() -> None:
+        nonlocal words, here, redirects
+        for word in words:
+            if "$(" in word or "`" in word:
+                for inner in _substitutions(word):
+                    found.extend(_parse(inner, depth + 1))
+        found.extend(_command(words, here, redirects, depth))
+        words, here, redirects = [], [], []
+
     i = 0
     while i < len(tokens):
         tok = tokens[i]
-        if tok and set(tok) <= SEPARATOR_CHARS:
-            found += _command(words, here, depth)
-            words, here = [], []
-        elif tok and set(tok) <= REDIRECT_CHARS | SEPARATOR_CHARS and ("<" in tok or ">" in tok):
-            if tok == "<<<" and i + 1 < len(tokens):  # a here-string: the text a shell would run
-                here.append(tokens[i + 1])
-            i += 1                                    # skip the redirection target
+        if tok and set(tok) <= SEPARATOR_CHARS | REDIRECT_CHARS:
+            if "(" in tok or ")" in tok or not set(tok) & set("<>"):  # ; && | ( ) `  <( >(
+                flush()
+            else:                                                     # a redirection
+                if words and words[-1].isdigit():                    # 2>&1: the number is a file descriptor
+                    words.pop()
+                target = tokens[i + 1] if i + 1 < len(tokens) else ""
+                if tok == "<<<":                                      # a here-string: text a shell may run
+                    here.append(target)
+                elif tok not in ("<<", "<<-"):
+                    redirects.append((tok, target))
+                i += 1
         else:
             words.append(tok)
         i += 1
-    return found + _command(words, here, depth)
+    flush()
+    return found
 
 
-def _command(words: list[str], here: list[str], depth: int) -> list[Command]:
+def _command(words: list[str], here: list[str], redirects: list[tuple[str, str]], depth: int) -> list[Command]:
     """Look through wrappers, runners and shells for the program one simple command runs."""
     i, wrapped, fed = 0, False, False
+
+    def result(word: str, program: str, args: list[str], dynamic: bool = False) -> list[Command]:
+        # An AWS program whose arguments come from stdin (xargs) or from variables ("$@") is checked as text too.
+        opaque = program in AWS_PROGRAMS and (fed or any(set(arg) & DYNAMIC_CHARS for arg in args))
+        return [(word, program, args, dynamic or opaque, redirects)]
+
     while i < len(words):
         word = words[i]
         i += 1
         if ASSIGNMENT_RE.match(word) or not word or word in KEYWORDS:
             continue
+        if word == "function":
+            i += 1  # the function's name; its body follows as ordinary commands
+            continue
+        if set(word) & DYNAMIC_CHARS:  # `$cmd`, `{aws,configure,…}`, `` `echo aws` ``: built at run time
+            return result(word, "", words[i:], True)
         program = _program(word)
-        if PYTHON_RE.match(program) and words[i:i + 1] == ["-m"] and i + 1 < len(words) \
-                and words[i + 1] in ("awscli", "rolehop"):
-            program = "aws" if words[i + 1] == "awscli" else "rolehop"
-            i += 2
-        if program in AWS_PROGRAMS or program in MAYBE_PROGRAMS or PYTHON_RE.match(program) or word.startswith("./") \
-                or program.endswith(".sh"):
-            return [(word, program, words[i:], fed)]
+        if PYTHON_RE.match(program) or program in INTERPRETERS:
+            while i < len(words) and words[i].startswith("-") and words[i] not in ("-m", "-c", "-e", "-E"):
+                i += 1
+            if words[i:i + 1] == ["-m"] and i + 1 < len(words) and words[i + 1] in ("awscli", "rolehop"):
+                program = "aws" if words[i + 1] == "awscli" else "rolehop"
+                i += 2
+            elif words[i:i + 1] in (["-c"], ["-e"], ["-E"]):  # inline code: only its text can be checked
+                return result(word, program, words[i:], True)
+        if program in AWS_PROGRAMS or program in MAYBE_PROGRAMS or PYTHON_RE.match(program) or program in INTERPRETERS \
+                or word.startswith("./") or program.endswith(".sh"):
+            return result(word, program, words[i:])
         if program == "eval":
             return _parse(" ".join(words[i:]), depth + 1)
+        if program in ("source", "."):
+            return result(word, program, words[i:], True)  # runs a file, or stdin with a here-document
         if program in SHELLS:
             while i < len(words) and words[i].startswith("-"):
                 option = words[i]
                 i += 1
                 if not option.startswith("--") and "c" in option:  # -c, -lc, -ec, script -qc
-                    return _parse(words[i], depth + 1) if i < len(words) else []
+                    return _parse(words[i], depth + 1) if i < len(words) else [UNKNOWN]
             if i < len(words):                                     # bash script.sh
-                return [(words[i], _program(words[i]), words[i + 1:], fed)]
+                return result(words[i], _program(words[i]), words[i + 1:])
             ran = [c for text in here for c in _parse(text, depth + 1)]
-            return ran or [(word, program, [], True)]              # a shell reading commands from stdin
+            return ran or result(word, program, [], True)          # a shell reading commands from stdin
         if program == "find":
             for k in range(i, len(words)):
                 if words[k] in ("-exec", "-execdir", "-ok", "-okdir"):
-                    return _command(words[k + 1:], [], depth)
-            return [(word, program, words[i:], fed)]
+                    return result(word, program, words[i:k]) + _command(words[k + 1:], [], [], depth)
+            return result(word, program, words[i:])
+        if program == "env" and words[i:i + 1] in (["-S"], ["--split-string"]) and i + 1 < len(words):
+            return _parse(words[i + 1], depth + 1)
+        if program in DEFERRED:  # tmux, screen, at…: run a command later, given as text
+            return result(word, program, words[i:], True)
         if program in WRAPPERS:
             if program == "command" and words[i:i + 1] in (["-v"], ["-V"]):  # only asks where the program is
                 return []
@@ -178,19 +324,17 @@ def _command(words: list[str], here: list[str], depth: int) -> list[Command]:
             continue
         if wrapped and DURATION_RE.match(word):
             continue
-        if word.startswith("$"):  # a program held in a variable
-            return [(word, "", words[i:], True)]
-        return [(word, program, words[i:], fed)]
-    return []
+        return result(word, program, words[i:])
+    return [("", "", [], False, redirects)] if redirects else []
 
 
 def commands(cmd: str) -> list[tuple[str, str, list[str]]]:
     """The programs a shell command line runs: (word as written, program name, its arguments), one per command.
 
-    It resolves quotes and escapes, and looks through wrappers, runners, `bash -c`, `eval`, `find -exec`, here-strings
-    and here-documents fed to a shell. This is a heuristic, not a shell: it is never used to run anything.
+    It resolves quotes and escapes, and looks through wrappers, runners, `bash -c`, `eval`, `find -exec`, `$(…)`, here-
+    strings and here-documents fed to a shell. This is a heuristic, not a shell: it is never used to run anything.
     """
-    return [(word, program, args) for word, program, args, _dynamic in _parse(cmd[:MAX_COMMAND])]
+    return [(word, program, args) for word, program, args, _dynamic, _redirects in _parse(cmd[:MAX_COMMAND])]
 
 
 def aws_use(cmd: str) -> str:
@@ -251,41 +395,75 @@ def proves_session(cmd: str) -> bool:
 
 # --------------------------------------------------------------------------- the command guard (PreToolUse)
 ROLEHOP_VALUE_OPTIONS = {"--lang", "--max", "--org"}
-SECRET_KEY_RE = re.compile(r"secret|token|access_key|credential", re.I)   # `aws configure get <key>` that prints one
-# Variables that point AWS tools (or rolehop's own requests) at another server or certificate: the SSO token would go
-# wherever they say.
-REDIRECT_ENV_RE = re.compile(r"(?<![\w])(?:AWS_ENDPOINT_URL\w*|AWS_CA_BUNDLE|SSL_CERT_(?:FILE|DIR)|REQUESTS_CA_BUNDLE"
-                             r"|CURL_CA_BUNDLE|(?i:(?:https?|all)_proxy))=")
-# Used when the command line alone cannot tell (a program in a variable, a shell reading stdin, xargs…).
-SECRET_TEXT_RE = re.compile(r"export-credentials|get-role-credentials|configure\s+get\s+\S*(?:secret|token|access_key)"
-                            r"|(?:^|\s)--debug\b|\.aws/+(?:\./)*(?:sso|cli|credentials)")
-PATH_LIKE_RE = re.compile(r"""[^\s'"(),=]*/\.[^\s'"(),]*|^\.[^\s'"(),/]+/[^\s'"(),]*""")  # has a dot folder
+SECRET_KEY_RE = re.compile(r"secret|token|access_key", re.I)          # `aws configure get <key>` that prints one
+DEBUG_FLAGS = {"--d", "--de", "--deb", "--debu", "--debug"}           # the aws CLI accepts unambiguous prefixes
+AWS_CREDENTIAL_COMMANDS = {("configure", "export-credentials"), ("sso", "get-role-credentials"),
+                           ("iam", "create-access-key"), ("sts", "assume-role"), ("sts", "assume-role-with-saml"),
+                           ("sts", "assume-role-with-web-identity"), ("sts", "get-session-token"),
+                           ("sts", "get-federation-token"), ("cognito-identity", "get-credentials-for-identity")}
+AWS_LOGIN_COMMANDS = {("sso", "login"), ("configure", "sso"), ("configure", "sso-session"), ("login",)}
+AWS_CONFIG_COMMANDS = {("configure", "set"), ("configure", "import"), ("configure", "add-model")}
+# Variables that point AWS tools at another server, configuration or model: they would receive or redirect the token.
+AWS_REDIRECT_VARS = r"AWS_ENDPOINT_URL\w*|AWS_CA_BUNDLE|AWS_CONFIG_FILE|AWS_SHARED_CREDENTIALS_FILE|AWS_DATA_PATH"
+CA_VARS = r"SSL_CERT_FILE|SSL_CERT_DIR|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|NODE_EXTRA_CA_CERTS"  # trust another certificate
+REDIRECT_ASSIGN_RE = re.compile(rf"(?<![\w$])({AWS_REDIRECT_VARS})=([^\s;&|]*)")
+REDIRECT_NAME_RE = re.compile(rf"^(?:{AWS_REDIRECT_VARS})$")
+CA_RE = re.compile(rf"(?<![\w$])(?:{CA_VARS})(?:=|$)")
+DIRENV_APPROVE = {"allow", "permit", "grant", "edit"}
+SELF_FILES_RE = re.compile(r"\.claude/settings(?:\.local)?\.json|\.claude/rules/|\.codex/hooks\.json|\.codex/config\.toml"
+                           r"|\.gemini/settings\.json|\.qwen/settings\.json|\.copilot/hooks/|\.kiro/steering/")
+CONFIG_READERS = {"cat", "less", "more", "head", "tail", "grep", "egrep", "fgrep", "rg", "ag", "diff", "cmp", "wc", "bat",
+                  "jq", "view", "md5sum", "sha256sum", "sort", "uniq", "ls", "stat", "file", "echo", "printf"}
+COPIERS = {"cp", "rsync", "scp", "install"}  # a file is only read unless it is the last argument
+TEXT_PROGRAMS = {"echo", "printf"}           # print their arguments: a path there is text, not a file read
+MESSAGE_OPTIONS = {"-m", "--message", "--body", "--title", "-t", "-b", "--notes", "--subject"}
+MESSAGE_PROGRAMS = {"git", "gh", "glab", "jj", "hg"}
 READ_SAFE = {"ls", "stat", "cd", "pushd", "test", "[", "du"}  # look at names, never at contents
 GLOB_CHARS = set("*?[")
+HOME_PREFIX_RE = re.compile(r"^(?:~[\w.-]*|\$HOME|\$\{HOME[^}]*\})(?=/|$)")
+PATH_SPLIT_RE = re.compile(r"[\s'\"(),=:<>]+")
+NORMALIZE_RE = re.compile(r"\$\{[^}]*\}|\$\(\s*\)|\$(?=['\"])|['\"\\`]")
+DYNAMIC_TEXT_RE = re.compile(r"\$\(|`|\$\{|\$['\"]|<\(|>\(|\beval\b|\bsource\b|(?:^|[\s;&|])\.\s|\{[^}\s]*,")
+# What the text of a command may not contain when its parts cannot be read (a substitution, an inline script, eval…).
+SECRET_TEXT_RE = re.compile(r"export-credentials|get-role-credentials|configure\s+get\s+\S*(?:secret|token|access_key)"
+                            r"|(?:^|\s)--d(?:e|eb|ebu|ebug)?\b|\.aws/+(?:\./)*(?:sso|cli|credentials)|\bsso\s+login\b"
+                            r"|\bconfigure\s+(?:sso|set|import)\b|\baws\s+login\b|\bawslogin\b|\brolehop\b[^;&|\n]*\blogin\b"
+                            r"|\bdirenv\s+(?:allow|permit|grant|edit)\b|create-access-key|\bassume-role|get-session-token"
+                            r"|get-federation-token|get-credentials-for-identity|AWS_ENDPOINT_URL|AWS_CONFIG_FILE")
+SUSPICIOUS_RE = re.compile(r"aws|rolehop|direnv|login|ENDPOINT|_CA_|SSL_CERT|\.claude|\.codex", re.I)
+INTERACTIVE = SHELLS | {"python", "python3", "node", "ruby", "irb", "perl", "php", "lua", "bun", "deno"}
 
-CREDENTIALS = "it prints AWS credentials"
+CREDENTIALS = "it prints or creates AWS credentials"
 DEBUG = "aws --debug prints every request header, including the SSO token and credentials"
 CACHE = "it reads the AWS CLI's cached SSO tokens or credentials"
+CONFIG = "it changes ~/.aws/config, which could point AWS tools at another server"
 LOGIN = "signing in needs the user in the browser"
-REDIRECT = "it points AWS tools at another server, proxy or certificate, which could send the SSO token elsewhere"
+REDIRECT = "it points AWS tools at another server, configuration or certificate, which could send the SSO token elsewhere"
+SELF = "it changes the agent's hooks, rules or permissions, or rolehop's own state"
+OPAQUE = "it builds part of the command at run time, so rolehop cannot check it"
+TOO_LONG = "it is too long to check"
+INTERACTIVE_REASON = "it starts an interactive program whose input rolehop cannot check"
 
 
-def _aws_secret_path(path: str) -> bool:
-    """True if a path (absolute, after ~ / $HOME expansion) reaches into an .aws folder beyond its config file."""
+def _aws_part(path: str) -> list[str] | None:
+    """The path components after an .aws folder (globs like `.a*` included), or None if the path has no .aws folder."""
     import fnmatch
     import posixpath
     parts = posixpath.normpath(path).split("/")
     for k, part in enumerate(parts):
         if part == ".aws" or (part.startswith(".") and GLOB_CHARS & set(part) and fnmatch.fnmatch(".aws", part)):
-            rest = parts[k + 1:]
-            return not (rest and re.fullmatch(r"config(\.bak-[\w.-]+)?", rest[0]) and len(rest) == 1)
-    return False
+            return parts[k + 1:]
+    return None
+
+
+def _is_config(rest: list[str]) -> bool:
+    return len(rest) == 1 and re.fullmatch(r"config(\.bak-[\w.-]+)?", rest[0]) is not None
 
 
 def _expand(word: str, home: str, cwd: str | None) -> str | None:
     """The absolute path a word names, as far as it can be told; None for options and plain words without a folder."""
     import posixpath
-    word = re.sub(r"^(?:~[\w.-]*|\$HOME|\$\{HOME[^}]*\})(?=/|$)", home, word)
+    word = HOME_PREFIX_RE.sub(home, word, count=1)
     if word.startswith("/"):
         return word
     if cwd and not word.startswith(("-", "$")):
@@ -293,55 +471,115 @@ def _expand(word: str, home: str, cwd: str | None) -> str | None:
     return None
 
 
-def guard_reason(cmd: str, cwd: str | None = None) -> str | None:
+def _candidates(word: str) -> list[str]:
+    """Pieces of a word that look like paths with a dot folder (even inside a Python one-liner). Linear time."""
+    return [piece for piece in PATH_SPLIT_RE.split(word) if "/." in piece or piece.startswith(".")]
+
+
+def _home_dynamic(word: str) -> bool:
+    """A path in the home folder whose first part is built at run time (`~/$d/x`, `~/.a${x}ws`, `~/.{aws,x}`)."""
+    match = HOME_PREFIX_RE.match(word)
+    if not match:
+        return False
+    first = word[match.end():].lstrip("/").split("/", 1)[0]
+    return bool(first) and bool(set(first) & (DYNAMIC_CHARS | {"{"})) and (first.startswith((".", "$", "{")))
+
+
+def guard_reason(cmd: str, cwd: str | None = None, interactive: bool = False) -> str | None:
     """Why the agent must not run this command, or None. Deny rules miss wrappers and options; this does not."""
     import os
     import posixpath
-    if len(cmd) > MAX_COMMAND:
-        return CREDENTIALS if SECRET_TEXT_RE.search(re.sub(r"[\\'\"]", "", cmd)) else None
+    if len(cmd) > MAX_COMMAND:  # parsing could exceed the hook's timeout, and agents run the command then
+        return TOO_LONG if SUSPICIOUS_RE.search(cmd) else None
     home = os.path.expanduser("~")
-    parsed = _parse(cmd)
-    for word, program, args, dynamic in parsed:
-        if program not in READ_SAFE:
-            for arg in [word, *args]:  # paths anywhere in a word, even inside a Python one-liner
-                for candidate in PATH_LIKE_RE.findall(arg):
-                    if _aws_secret_path(_expand(candidate, home, cwd) or candidate):
-                        return CACHE
+    clean = _preprocess(cmd)
+    tokens = _tokens(clean)
+    parsed = _parse(clean, tokens=tokens)  # one preprocessing and one tokenizing pass, shared
+    plain = not re.search(r"[`|]|\$\(|\$_", clean)  # `ls` only reveals names when nothing reuses its output
+    aws_command = any(program in AWS_PROGRAMS for _w, program, _a, _d, _r in parsed)
+    for token in tokens:  # variables, in any word (quotes removed): `export AWS_ENDPOINT_URL""_SSO=…`, `>> ~/.zshenv`
+        for name, value in REDIRECT_ASSIGN_RE.findall(token):
+            if not (name.startswith("AWS_ENDPOINT_URL") and paths_local(value)):  # LocalStack and the like
+                return REDIRECT
+        if aws_command and (REDIRECT_NAME_RE.match(token) or CA_RE.search(token)):
+            return REDIRECT
+    for word, program, args, _dynamic, redirects in parsed:
+        for op, target in redirects:
+            path = _expand(target, home, cwd) or target
+            rest = _aws_part(path) if ".a" in path else None
+            if ">" in op and (rest is not None or SELF_FILES_RE.search(path)):
+                return CONFIG if rest is not None else SELF
+            if rest is not None and not _is_config(rest):
+                return CACHE
         if program in ("cd", "pushd"):
-            target = _expand(args[0], home, cwd) if args else home
-            if target:
-                cwd = posixpath.normpath(target)
+            if args and set(args[0]) & DYNAMIC_CHARS and ".aws" in NORMALIZE_RE.sub("", args[0]):
+                cwd = posixpath.join(home, ".aws")
+            else:
+                new_cwd = _expand(args[0], home, cwd) if args else home
+                if new_cwd:
+                    cwd = posixpath.normpath(new_cwd)
             continue
-        if cwd and program not in AWS_PROGRAMS | READ_SAFE:
-            for token in args:
-                path = _expand(token, home, cwd)
-                if path and _aws_secret_path(path):
+        safe = program in READ_SAFE and plain
+        scan = [word, *args]
+        if program in MESSAGE_PROGRAMS:  # commit messages and PR bodies are text
+            scan = [a for k, a in enumerate(scan) if not (k and scan[k - 1] in MESSAGE_OPTIONS)]
+        positionals = [a for a in args if not a.startswith("-")]
+        for arg in scan if program not in TEXT_PROGRAMS else []:
+            if not safe and _home_dynamic(arg):
+                return CACHE
+            for piece in _candidates(arg):
+                path = _expand(piece, home, cwd) or piece
+                rest = _aws_part(path)
+                if rest is None:
+                    if SELF_FILES_RE.search(path) and program not in CONFIG_READERS \
+                            and not (program in COPIERS and piece != (positionals[-1] if positionals else None)):
+                        return SELF
+                    continue
+                if _is_config(rest):
+                    reads = program in CONFIG_READERS or (program in COPIERS and bool(positionals) and arg != positionals[-1])
+                    if not reads and program not in AWS_PROGRAMS:
+                        return CONFIG
+                elif not safe:
                     return CACHE
+        if cwd and program not in AWS_PROGRAMS | READ_SAFE | TEXT_PROGRAMS:
+            for arg in args:
+                full = _expand(arg, home, cwd)
+                rest = _aws_part(full) if full else None
+                if rest is not None and not _is_config(rest):
+                    return CACHE
+        if interactive and program in INTERACTIVE and not args and not redirects:
+            return INTERACTIVE_REASON
         if program == "aws":
-            if any(arg == "--debug" or arg.startswith("--debug=") for arg in args):
+            if any(arg in DEBUG_FLAGS or arg.startswith("--debug=") for arg in args):
                 return DEBUG
             words = _positionals(args, AWS_VALUE_OPTIONS)
-            if words[:2] in (["configure", "export-credentials"], ["sso", "get-role-credentials"]):
+            if tuple(words[:2]) in AWS_CREDENTIAL_COMMANDS:
                 return CREDENTIALS
             if words[:2] == ["configure", "get"] and any(SECRET_KEY_RE.search(w) for w in words[2:]):
                 return CREDENTIALS
-            if words[:2] in (["sso", "login"], ["configure", "sso"]):
+            if tuple(words[:2]) in AWS_LOGIN_COMMANDS or tuple(words[:1]) in AWS_LOGIN_COMMANDS:
                 return LOGIN
+            if tuple(words[:2]) in AWS_CONFIG_COMMANDS:
+                return CONFIG
         elif program == "rolehop":
             words = _positionals(args, ROLEHOP_VALUE_OPTIONS)
             if words[:1] == ["login"] or (words[:1] in (["run"], ["refresh"]) and "--login" in args):
                 return LOGIN
-            if words[:1] == ["_mark"]:
-                return "only rolehop's own hooks may change the session state"
+            if words[:1] in (["_mark"], ["hook"], ["uninstall"]) or words[:2] == ["agent", "uninstall"]:
+                return SELF
         elif program == "awslogin":
             return LOGIN
-        elif program == "direnv" and args[:1] == ["allow"]:
+        elif program == "direnv" and args[:1] and args[0] in DIRENV_APPROVE:
             return "only the user approves .envrc files"
-        if dynamic and SECRET_TEXT_RE.search(re.sub(r"[\\'\"]", "", cmd)):
-            return CREDENTIALS
-    if any(program in AWS_PROGRAMS for _w, program, _a, _d in parsed) and REDIRECT_ENV_RE.search(cmd):
-        return REDIRECT
+    if (any(dynamic for _w, _p, _a, dynamic, _r in parsed) or DYNAMIC_TEXT_RE.search(clean)) \
+            and SECRET_TEXT_RE.search(NORMALIZE_RE.sub("", clean)):
+        return OPAQUE
     return None
+
+
+def paths_local(value: str) -> bool:
+    from rolehop import paths
+    return paths.is_local_url(value)
 
 
 def pre_tool(fmt: str = "claude", stdin: str | None = None) -> int:
@@ -356,7 +594,7 @@ def pre_tool(fmt: str = "claude", stdin: str | None = None) -> int:
     if tool and tool not in SHELL_TOOLS:
         return 0
     cwd = _get(data, ("cwd",), ("tool_input", "workdir"), ("tool_input", "cwd")) or None
-    reason = guard_reason(_get(data, *COMMAND_KEYS), cwd)
+    reason = guard_reason(_get(data, *COMMAND_KEYS), cwd, interactive=fmt == "codex")
     if reason is None:
         return 0
     # For the AI agent: English on purpose, like the post-command hook (agents reply in the user's language).

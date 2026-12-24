@@ -55,7 +55,7 @@ def portal(env, monkeypatch):
     cli, p = env
     srv = HTTPServer(("127.0.0.1", 0), Portal)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    monkeypatch.setenv("ROLEHOP_PORTAL_ENDPOINT", f"http://127.0.0.1:{srv.server_port}")
+    monkeypatch.setattr(portal_api, "ENDPOINT_FOR_TESTS", f"http://127.0.0.1:{srv.server_port}")
     p.cache.mkdir(parents=True)
     exp = (dt.datetime.now(dt.UTC) + dt.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     for name in ("acme", "personal"):
