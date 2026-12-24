@@ -223,7 +223,9 @@ def cmd_upgrade(args) -> int:
         cmd = upgrade_command(source, tool)
         if cmd is None:
             ui.echo("✗ " + _("{tool} is not on PATH, so the upgrade cannot run automatically.", tool=tool), err=True)
-            ui.fix(_("run: {cmd}", cmd=f"uv tool install --force {rel['wheel']}"), indent=2, err=True)
+            ui.fix(_("download {name} and SHA256SUMS from {url}, check them with: {check}, then install the file",
+                     name=rel["wheel_name"], url=rel["url"], check="sha256sum -c SHA256SUMS --ignore-missing"),
+                   indent=2, err=True)
             return 1
         ui.echo(_("Running: {cmd}", cmd=" ".join(cmd)))
         rc = subprocess.run(cmd).returncode

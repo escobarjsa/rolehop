@@ -1,5 +1,7 @@
 {
   "[{org}] invalid region in assume_roles {name}: {value}": "[{org}] región no válida en assume_roles {name}: {value}",
+  "[{org}] start_url {value} is not an AWS access portal address": "[{org}] start_url {value} no es una dirección del portal de acceso de AWS",
+  "check it in {path}: it should end in .awsapps.com/start": "revísalo en {path}: debería terminar en .awsapps.com/start",
   "download {name} and SHA256SUMS from {url}, check them with: {check}, then install the file": "descarga {name} y SHA256SUMS desde {url}, compruébalos con: {check}, y luego instala el archivo",
   "refusing to write {value} to {path}: not a single safe value": "se rechaza escribir {value} en {path}: no es un valor único y seguro",
   "the release has no wheel to verify": "la versión no trae un wheel que verificar",

@@ -10,6 +10,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 from dataclasses import asdict, dataclass
@@ -87,7 +88,7 @@ def run_checks(online: bool = False) -> list[Check]:
     for old in ("awsorg", "claude-aws-run"):
         if found := shutil.which(old):
             checks.append(Check("legacy", "warn", _("the old `{command}` command is still on PATH ({path})",
-                                                    command=old, path=ui.short(found)), _run(f"rm {found}")))
+                                                    command=old, path=ui.short(found)), _run(f"rm {shlex.quote(found)}")))
 
     orgs: list[dict] = []
     try:

@@ -13,7 +13,7 @@ import subprocess
 import sys
 from urllib.parse import quote, urlencode
 
-from rolehop import config, ui
+from rolehop import config, paths, ui
 from rolehop.i18n import _
 
 WINDOWS_RUNDLL = "/mnt/c/Windows/System32/rundll32.exe"  # when WSL does not add the Windows PATH
@@ -85,6 +85,12 @@ def cmd_console(args) -> int:
         ui.echo("✗ " + _("{profile} is a chained role, and the access portal only opens your own roles.",
                          profile=args.profile), err=True)
         ui.fix(_("open its source and switch roles there: {cmd}", cmd=f"rolehop console {source}"), indent=2, err=True)
+        return 2
+    if not config.is_aws_portal(org["start_url"]):  # a shared orgs.toml could point at a look-alike sign-in page
+        ui.echo("✗ " + _("[{org}] start_url {value} is not an AWS access portal address", org=org["name"],
+                         value=repr(org["start_url"])), err=True)
+        ui.fix(_("check it in {path}: it should end in .awsapps.com/start", path=ui.short(paths.CONFIG_PATH)),
+               indent=2, err=True)
         return 2
     link = portal_link(org["start_url"], row["account_id"], row["permission_set"], args.to)
     if args.url:

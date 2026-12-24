@@ -14,14 +14,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      # Every Python version on Linux, and the newest one on macOS. GitHub often cannot give a free account three
-      # macOS runners at once: with all of them, the required check failed for lack of machines, not of code.
+      # Every Python version on Linux. macOS runs in its own job below.
       matrix:
         os: [ubuntu-latest]
         python: ["3.11", "3.12", "3.13"]
-        include:
-          - os: macos-latest
-            python: "3.13"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,6 +26,23 @@ jobs:
         with:
           version: "0.12.9"
           python-version: ${{ matrix.python }}
+      - run: uv run --locked --group dev ruff check src tests
+      - run: uv run --locked --group dev mypy
+      - run: uv run --locked --group dev pytest --cov=rolehop --cov-report=term-missing
+      - run: uv build --build-constraints build-constraints.txt --require-hashes
+
+  # The newest Python on macOS. GitHub often has no macOS runner for a free account and cancels the job after
+  # 15 minutes: all-checks accepts that cancellation, but a real failure on macOS still blocks.
+  test-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.9"
+          python-version: "3.13"
       - run: uv run --locked --group dev ruff check src tests
       - run: uv run --locked --group dev mypy
       - run: uv run --locked --group dev pytest --cov=rolehop --cov-report=term-missing
@@ -50,15 +63,23 @@ jobs:
   # Single, stable status check for branch protection (independent of the matrix).
   all-checks:
     if: always()
-    needs: [test, docs]
+    needs: [test, test-macos, docs]
     runs-on: ubuntu-latest
     steps:
-      - name: Require every job to succeed
+      - name: Require every job to succeed (macOS may be cancelled for lack of runners)
         env:  # never expand ${{ }} inside a script
           TEST_RESULT: ${{ needs.test.result }}
+          MACOS_RESULT: ${{ needs.test-macos.result }}
           DOCS_RESULT: ${{ needs.docs.result }}
         run: |
           if [ "$TEST_RESULT" != "success" ] || [ "$DOCS_RESULT" != "success" ]; then
             echo "::error::test=$TEST_RESULT docs=$DOCS_RESULT"
+            exit 1
+          fi
+          if [ "$MACOS_RESULT" = "cancelled" ] || [ "$MACOS_RESULT" = "abandoned" ]; then
+            # "abandoned": GitHub never found a runner for it
+            echo "::warning::macOS job got no runner (test-macos=$MACOS_RESULT); Linux results decide"
+          elif [ "$MACOS_RESULT" != "success" ]; then
+            echo "::error::test-macos=$MACOS_RESULT"
             exit 1
           fi

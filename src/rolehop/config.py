@@ -13,9 +13,20 @@ from rolehop import errors, files, paths, ui
 from rolehop.i18n import _
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
-# Values written to ~/.aws/config: no whitespace, control characters, brackets or comment characters.
-VAL_RE = re.compile(r"^[^\s\x00-\x1f\x7f-\x9f\[\]#;]+$")
-URL_RE = re.compile(r"^https://[A-Za-z0-9.-]+(:\d+)?(/[^\s\x00-\x1f\x7f-\x9f\[\]#;]*)?$")
+# Values written to ~/.aws/config: no whitespace, control, invisible or bidirectional characters, brackets or comments.
+VAL_RE = re.compile(r"^[^\s\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\[\]#;]+$")
+URL_RE = re.compile(r"^https://[A-Za-z0-9.-]+(:\d+)?(/[^\s\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\[\]#;]*)?$")
+# Hosts of the AWS access portal (classic, GovCloud and dual-stack endpoints).
+AWS_PORTAL_HOST_RE = re.compile(r"^(?:[a-z0-9-]+\.)+(?:awsapps\.com|app\.aws)$")
+
+
+def is_aws_portal(url: str) -> bool:
+    """True for a start URL on an AWS access-portal host; anything else could be a look-alike sign-in page."""
+    from urllib.parse import urlsplit
+    try:
+        return bool(AWS_PORTAL_HOST_RE.fullmatch(urlsplit(url).hostname or ""))
+    except ValueError:
+        return False
 REGION_RE = re.compile(r"^[a-z]{2}(-[a-z]+)+-\d$")
 ARN_RE = re.compile(r"^arn:aws[\w-]*:iam::\d{12}:role/[\w+=,.@/-]+$")
 
@@ -172,6 +183,10 @@ def lint(orgs: list[dict]) -> list[tuple[str, str]]:
             check_keys(acc, ACCOUNT_KEYS, f"[{name}] {acc['name']}")
         for ar in org["assume_roles"]:
             check_keys(ar, ASSUME_ROLE_KEYS, f"[{name}] {ar['name']}")
+        if not is_aws_portal(org["start_url"]):
+            found.append((_("[{org}] start_url {value} is not an AWS access portal address", org=name,
+                            value=repr(org["start_url"])),
+                          _("check it in {path}: it should end in .awsapps.com/start", path=shown)))
         roles = sorted({key for acc in org["accounts"] for key, _ps in role_pairs(org, acc)})
         default = org.get("default_role")
         if default and roles and default not in roles:
