@@ -7,8 +7,9 @@ Please use **GitHub → Security → Report a vulnerability** on this repository
 ## Security model
 
 - `rolehop` never stores or writes tokens or keys. Login and credential refresh are handled by the AWS CLI.
-- `init` and `discover` read the SSO token from the AWS CLI cache in memory only, to query the AWS access portal (`portal.sso.<region>.amazonaws.com`). It is never printed or logged.
-- `orgs.toml` contains no secrets. Every value is still validated before `~/.aws/config` is written.
-- The rules installed into AI agents forbid reading `~/.aws` and exporting credentials. Treat them as guidance, not a barrier: protect your machine with each agent's own sandbox and permission features.
+- `init`, `discover` and `refresh` read the SSO token from the AWS CLI cache in memory only, to query the AWS access portal (`portal.sso.<region>.amazonaws.com`). It is never printed, logged or sent anywhere else.
+- `orgs.toml` contains no secrets. Every value, and all data from the access portal, is validated before anything is written or shown.
+- AI agents get rules, Claude Code deny rules and a command guard (`rolehop hook pre-tool`) that refuses commands printing credentials or reading `~/.aws/sso`, even behind `sudo`, `env` or `bash -c`. Treat them as guardrails, not a barrier: also use each agent's own sandbox.
+- `tests/test_security.py` checks all of this deterministically on every pull request.
 
 See the [security documentation](https://escobarjsa.github.io/rolehop/reference/security/) for details.

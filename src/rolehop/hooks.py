@@ -24,7 +24,8 @@ MAYBE_PROGRAMS = {"helm", "helmfile", "pulumi", "packer", "ansible", "ansible-pl
 PYTHON_RE = re.compile(r"^python[\d.]*$")
 KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{"}
 # Programs that run another program, given as their arguments.
-WRAPPERS = {"sudo", "env", "time", "nice", "nohup", "timeout", "command", "exec", "xargs", "watch", "npx", "bunx", "uvx"}
+WRAPPERS = {"sudo", "env", "time", "nice", "nohup", "timeout", "command", "exec", "eval", "xargs", "watch", "npx", "bunx",
+            "uvx"}
 SHELLS = {"bash", "sh", "zsh"}
 RUNNERS = {"uv": {"run"}, "poetry": {"run"}, "pipenv": {"run"}, "npm": {"exec", "x"}, "pnpm": {"exec", "dlx"},
            "yarn": {"exec", "dlx"}, "mise": {"exec", "x"}, "direnv": {"exec"}}
@@ -49,40 +50,35 @@ SHELL_TOOLS = {"bash", "shell", "run_shell_command", "execute_command", "exec_co
                "execute_bash"}
 
 
-def aws_use(cmd: str) -> str:
-    """Whether a shell command uses AWS: "aws" (it does), "maybe" (it can, e.g. a script) or "" (no reason to think so).
+def commands(cmd: str) -> list[tuple[str, str, list[str]]]:
+    """The programs a shell command line runs: (word as written, program name, its arguments), one per segment.
 
-    It looks at the program each part of the command line runs, so `grep aws notes.txt` does not count. This is a
-    heuristic, not a shell parser: it only decides whether an expiry message in the output is worth reporting.
+    It looks through wrappers and runners (sudo, env, bash -c, uv run, npx…) and splits on ; & | ( ` and newlines.
+    This is a heuristic, not a shell parser: good enough to spot AWS programs, never used to run anything.
     """
-    if "AWS_PROFILE=" in cmd:
-        return "aws"
-    found = ""
+    found = []
     for segment in SEGMENT_RE.split(cmd.replace("\\\n", " ")):
-        use = _segment_use(segment)
-        if use == "aws":
-            return use
-        found = found or use
+        if (parsed := _segment_command(segment)) is not None:
+            found.append(parsed)
     return found
 
 
-def _segment_use(segment: str) -> str:
+def _segment_command(segment: str) -> tuple[str, str, list[str]] | None:
     words = [w.strip("'\"") for w in ASSIGNMENT_RE.sub("", segment).split()]
     wrapped = shell = False
     while words:
         word = words.pop(0)
         program = word.rsplit("/", 1)[-1].split("@", 1)[0]
-        if program in AWS_PROGRAMS:
-            return "aws"
-        if program in MAYBE_PROGRAMS or PYTHON_RE.match(program) or word.startswith("./") or program.endswith(".sh"):
-            return "maybe"
+        if program in AWS_PROGRAMS or program in MAYBE_PROGRAMS or PYTHON_RE.match(program) or word.startswith("./") \
+                or program.endswith(".sh"):
+            return word, program, words
         if not program or word in KEYWORDS:
             continue
         if program in SHELLS:
             wrapped = shell = True
         elif program in WRAPPERS:
             if program == "command" and words and words[0] in ("-v", "-V"):  # only asks where the program is
-                return ""
+                return None
             wrapped = True
         elif program in RUNNERS and words and words[0] in RUNNERS[program]:
             if program == "direnv":
@@ -96,8 +92,116 @@ def _segment_use(segment: str) -> str:
         elif wrapped and DURATION_RE.match(word):
             continue
         else:
-            return ""
-    return ""
+            return word, program, words
+    return None
+
+
+def aws_use(cmd: str) -> str:
+    """Whether a shell command uses AWS: "aws" (it does), "maybe" (it can, e.g. a script) or "" (no reason to think so).
+
+    Only the programs it runs count, so `grep aws notes.txt` does not. It decides whether an expiry message in the
+    output is worth reporting.
+    """
+    if "AWS_PROFILE=" in cmd:
+        return "aws"
+    found = ""
+    for word, program, _args in commands(cmd):
+        if program in AWS_PROGRAMS:
+            return "aws"
+        if program in MAYBE_PROGRAMS or PYTHON_RE.match(program) or word.startswith("./") or program.endswith(".sh"):
+            found = "maybe"
+    return found
+
+
+# Options of the aws CLI that take a value, so the next word is not a subcommand.
+AWS_VALUE_OPTIONS = {"--profile", "--region", "--output", "--endpoint-url", "--query", "--color", "--ca-bundle",
+                     "--cli-read-timeout", "--cli-connect-timeout", "--cli-binary-format"}
+AWS_LOCAL_COMMANDS = {"help", "configure", "history", "cli-dev"}      # answered without calling AWS
+TF_PROGRAMS = {"terraform", "tofu", "terragrunt"}
+TF_REMOTE_COMMANDS = {"init", "plan", "apply", "destroy", "refresh", "import", "state", "output", "run-all"}
+
+
+def _positionals(args: list[str], value_options: set[str]) -> list[str]:
+    """Arguments that are not options, skipping the value of options that take one."""
+    out, skip = [], False
+    for arg in args:
+        if skip:
+            skip = False
+        elif arg.startswith("-"):
+            skip = arg in value_options
+        else:
+            out.append(arg)
+    return out
+
+
+def proves_session(cmd: str) -> bool:
+    """True if the command, having succeeded, shows that the SSO session works: it called AWS with a profile.
+
+    `aws --version`, `aws configure list`, `terraform fmt`, `rolehop list` or a grep that mentions AWS_PROFILE= succeed
+    without credentials, so they must not clear a "session expired" mark.
+    """
+    for _word, program, args in commands(cmd):
+        if program == "aws" and "--version" not in args:
+            words = _positionals(args, AWS_VALUE_OPTIONS)
+            if words and words[0] not in AWS_LOCAL_COMMANDS and "help" not in words[1:3]:
+                return True
+        elif program in TF_PROGRAMS:
+            words = _positionals(args, set())
+            if words and words[0] in TF_REMOTE_COMMANDS:
+                return True
+    return False
+
+
+# --------------------------------------------------------------------------- the command guard (PreToolUse)
+# Where the AWS CLI keeps tokens and credentials. `~/.aws/config` holds none and stays readable.
+SECRET_PATH_RE = re.compile(r"""(?:~|\$HOME|\$\{HOME\}|/home/[^/\s'"]+|/Users/[^/\s'"]+|/root)/\.aws/"""
+                            r"""(?:sso(?:/|\b)|cli/cache|credentials\b)""")
+ROLEHOP_VALUE_OPTIONS = {"--lang", "--max", "--org"}
+AWS_SECRET_COMMANDS = (["configure", "export-credentials"], ["configure", "get"], ["sso", "get-role-credentials"])
+
+
+def guard_reason(cmd: str) -> str | None:
+    """Why the agent must not run this command, or None. The deny rules miss wrappers and options; this does not."""
+    if SECRET_PATH_RE.search(cmd):
+        return "it reads the AWS CLI's cached SSO tokens or credentials"
+    for _word, program, args in commands(cmd):
+        if program == "aws":
+            words = _positionals(args, AWS_VALUE_OPTIONS)
+            if words[:2] in AWS_SECRET_COMMANDS:
+                return "it prints AWS credentials"
+            if words[:2] == ["sso", "login"]:
+                return "signing in needs the user in the browser"
+        elif program == "rolehop":
+            words = _positionals(args, ROLEHOP_VALUE_OPTIONS)
+            if words[:1] == ["login"] or (words[:1] == ["run"] and "--login" in args):
+                return "signing in needs the user in the browser"
+            if words[:1] == ["_mark"]:
+                return "only rolehop's own hooks may change the session state"
+        elif program == "awslogin":
+            return "signing in needs the user in the browser"
+        elif program == "direnv" and args[:1] == ["allow"]:
+            return "only the user approves .envrc files"
+    return None
+
+
+def pre_tool(fmt: str = "claude", stdin: str | None = None) -> int:
+    """Pre-shell-command hook: refuse commands that expose credentials or need the user (exit code 2 blocks the call)."""
+    try:
+        data = json.loads(stdin if stdin is not None else sys.stdin.read())
+    except (ValueError, OSError, RecursionError):
+        return 0
+    if not isinstance(data, dict):
+        return 0
+    tool = _get(data, *TOOL_KEYS).lower()
+    if tool and tool not in SHELL_TOOLS:
+        return 0
+    reason = guard_reason(_get(data, *COMMAND_KEYS))
+    if reason is None:
+        return 0
+    # For the AI agent: English on purpose, like the post-command hook (agents reply in the user's language).
+    print(f"rolehop blocked this command: {reason}. Use AWS through profiles instead (AWS_PROFILE=<profile> aws ...). "
+          f"If the user needs this, ask them to run it in their own terminal.", file=sys.stderr)
+    return 2
 
 
 def _get(data: dict, *paths: tuple[str, ...]) -> str:
@@ -168,7 +272,7 @@ def post_tool(fmt: str = "claude", stdin: str | None = None) -> int:
     """Post-shell-command hook: detect an expired SSO session and notify the agent."""
     try:
         data = json.loads(stdin if stdin is not None else sys.stdin.read())
-    except (ValueError, OSError):
+    except (ValueError, OSError, RecursionError):
         return 0
     if not isinstance(data, dict):
         return 0
@@ -197,8 +301,8 @@ def post_tool(fmt: str = "claude", stdin: str | None = None) -> int:
 
     if expired:
         _session_expired(_profile(cmd), fmt, event)
-    elif use == "aws" and not failed:  # only a successful AWS command proves the session works
-        _session_works(_profile(cmd), fmt, event)
+    elif use == "aws" and not failed:
+        _session_works(_profile(cmd), fmt, event, proves_session(cmd))
     return 0
 
 
@@ -239,8 +343,9 @@ def _ending_soon(state: dict) -> int | None:
     return left if left and left <= expiry.ENDING_SOON_MIN else None  # 0: AWS still answers, so the estimate was wrong
 
 
-def _session_works(profile: str, fmt: str, event: str) -> None:
-    """After a successful AWS command: clear the blocked mark, and warn once if the session is about to end."""
+def _session_works(profile: str, fmt: str, event: str, proves: bool) -> None:
+    """After a successful AWS command: clear the blocked mark if it really called AWS, and warn once if the session is
+    about to end."""
     from rolehop import paths
     states: dict[str, dict] = {}
     for file in paths.STATE_DIR.glob("*.json"):
@@ -248,7 +353,7 @@ def _session_works(profile: str, fmt: str, event: str) -> None:
             state = json.loads(file.read_text())
         except (OSError, ValueError):
             continue
-        if isinstance(state, dict) and (_is_blocked(state) or _ending_soon(state)):
+        if isinstance(state, dict) and ((proves and _is_blocked(state)) or _ending_soon(state)):
             states[file.stem] = state
     if not states:  # the usual case: nothing to do, and orgs.toml was not even read
         return
@@ -257,7 +362,7 @@ def _session_works(profile: str, fmt: str, event: str) -> None:
         return
     from rolehop import session
     state = states[org]
-    if _is_blocked(state):
+    if proves and _is_blocked(state):
         session.write_state(org, blocked=False, blocked_at=None)
         _herdr_title(None)
     if minutes := _ending_soon(state):

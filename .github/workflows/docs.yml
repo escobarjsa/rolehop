@@ -36,8 +36,8 @@ jobs:
       url: ${{ steps.retry.outputs.page_url || steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     permissions:
-      pages: write
-      id-token: write
+      pages: write     # publish the site
+      id-token: write  # prove to GitHub Pages that this workflow is deploying
     steps:
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - name: Deploy

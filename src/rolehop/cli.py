@@ -357,6 +357,8 @@ def cmd_hook(args) -> int:
     try:
         if args.kind == "post-tool":
             return hooks.post_tool(args.format)
+        if args.kind == "pre-tool":
+            return hooks.pre_tool(args.format)
         return hooks.cwd_direnv()
     except Exception:  # noqa: BLE001 - a hook must never break the agent's session
         return 0
@@ -570,7 +572,7 @@ def build_parser() -> argparse.ArgumentParser:
     completion.register(sub)
 
     s = sub.add_parser("hook")
-    s.add_argument("kind", choices=["post-tool", "cwd"])
+    s.add_argument("kind", choices=["post-tool", "pre-tool", "cwd"])
     s.add_argument("--format", default="claude", choices=["claude", "codex", "copilot", "gemini", "qwen", "text"])
     s.set_defaults(func=cmd_hook)
 

@@ -14,9 +14,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
+      # Every Python version on Linux, and the newest one on macOS. GitHub often cannot give a free account three
+      # macOS runners at once: with all of them, the required check failed for lack of machines, not of code.
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         python: ["3.11", "3.12", "3.13"]
+        include:
+          - os: macos-latest
+            python: "3.13"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +32,7 @@ jobs:
       - run: uv run --group dev ruff check src tests
       - run: uv run --group dev mypy
       - run: uv run --group dev pytest --cov=rolehop --cov-report=term-missing
-      - run: uv build
+      - run: uv build --build-constraints build-constraints.txt --require-hashes
 
   docs:
     runs-on: ubuntu-latest
@@ -47,8 +52,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Require every job to succeed
+        env:  # never expand ${{ }} inside a script
+          TEST_RESULT: ${{ needs.test.result }}
+          DOCS_RESULT: ${{ needs.docs.result }}
         run: |
-          if [ "${{ needs.test.result }}" != "success" ] || [ "${{ needs.docs.result }}" != "success" ]; then
-            echo "::error::test=${{ needs.test.result }} docs=${{ needs.docs.result }}"
+          if [ "$TEST_RESULT" != "success" ] || [ "$DOCS_RESULT" != "success" ]; then
+            echo "::error::test=$TEST_RESULT docs=$DOCS_RESULT"
             exit 1
           fi

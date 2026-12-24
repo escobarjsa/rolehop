@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -62,12 +63,21 @@ def portal_get(region: str, path: str, token: str, params: dict) -> dict:
     import urllib.error
     import urllib.parse
     import urllib.request
-    base = paths.env("PORTAL_ENDPOINT") or f"https://portal.sso.{region}.amazonaws.com"
+    override = paths.env("PORTAL_ENDPOINT")
+    if override and not paths.is_local_url(override):  # the bearer token would go to that server
+        raise errors.PortalError(_("ROLEHOP_PORTAL_ENDPOINT may only point to this computer (it is meant for tests), "
+                                   "so it is ignored and nothing was sent. Unset it."))
+    base = override or f"https://portal.sso.{region}.amazonaws.com"
     url = f"{base}{path}?{urllib.parse.urlencode(params)}"
     req = urllib.request.Request(url, headers={"x-amz-sso_bearer_token": token, "Accept": "application/json"})
     ui.debug(f"GET {base}{path} (bearer token not shown)")
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None  # the API never redirects: following one would send the bearer token to another address
+
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 (fixed AWS URL)
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=30) as resp:
             return json.loads(resp.read().decode())
     except urllib.error.HTTPError as exc:
         if exc.code in (401, 403):
@@ -89,16 +99,20 @@ def portal_inventory(session_name: str, region: str, margin: int = 0) -> list[di
         if not nxt:
             break
     out = []
-    for acc in sorted(accounts, key=lambda a: a.get("accountName", "")):
+    for acc in sorted(accounts, key=lambda a: str(a.get("accountName", ""))):
+        if not re.fullmatch(r"\d{12}", str(acc.get("accountId", ""))):  # never let portal data reach a file unchecked
+            ui.debug(f"skipping an account with an unexpected id: {ui.clean(str(acc.get('accountId')))[:40]}")
+            continue
         roles, nxt = [], None
         while True:
             params = {"account_id": acc["accountId"], "max_result": 100} | ({"next_token": nxt} if nxt else {})
             page = portal_get(region, "/assignment/roles", token, params)
-            roles += [r["roleName"] for r in page.get("roleList", [])]
+            roles += [r["roleName"] for r in page.get("roleList", []) if isinstance(r.get("roleName"), str)]
             nxt = page.get("nextToken")
             if not nxt:
                 break
-        out.append({"id": acc["accountId"], "name": acc.get("accountName", acc["accountId"]), "roles": sorted(roles)})
+        name = " ".join(ui.clean(str(acc.get("accountName") or acc["accountId"])).split())  # shown and used in comments
+        out.append({"id": acc["accountId"], "name": name, "roles": sorted(roles)})
     return out
 
 

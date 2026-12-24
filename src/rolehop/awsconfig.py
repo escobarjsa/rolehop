@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 
 from rolehop import config, errors, files, paths, ui
@@ -171,7 +170,6 @@ def write_aws_config(text: str, indent: str = "") -> None:
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if target.exists():
         backup = files.backup(target)
-        os.chmod(backup, 0o600)
         ui.echo(indent + "✓ " + _("Backup: {path}", path=ui.short(backup)))
     ui.debug(f"writing {target} atomically (mode 0600)")
     files.atomic_write(target, text, mode=0o600)

@@ -18,17 +18,19 @@ import sys
 import tempfile
 from pathlib import Path
 
-from rolehop import __version__, ui
+from rolehop import __version__, paths, ui
 from rolehop.i18n import _
 
 REPO = "escobarjsa/rolehop"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
+DOWNLOADS = f"https://github.com/{REPO}/releases/download/"  # every file rolehop installs comes from here
+WHEEL_RE = re.compile(r"rolehop-\d+(\.\d+)*((a|b|rc)\d+)?(\.post\d+)?(\.dev\d+)?-py3-none-any\.whl")
 USER_AGENT = f"rolehop/{__version__}"
 
 
 class VerificationError(Exception):
-    """The downloaded release does not match its published checksum."""
+    """The release does not come from where it should, or does not match its published checksum."""
 
 
 def _parse(version: str) -> tuple[int, ...]:
@@ -36,8 +38,17 @@ def _parse(version: str) -> tuple[int, ...]:
     return tuple(int(n) for n in nums) + (0,) * (3 - len(nums))
 
 
+def _check_source(url: str, local_feed: bool) -> None:
+    """Accept only this project's release downloads (or, for the test suite, files served on this computer)."""
+    if url.startswith(DOWNLOADS) or (local_feed and paths.is_local_url(url)):
+        return
+    raise VerificationError(_("unexpected download address {url}; refusing it", url=url))
+
+
 def _get(url: str, accept: str = "application/octet-stream") -> bytes:
     import urllib.request  # imported here: loading it would slow down every rolehop command
+    if not (url.startswith("https://") or paths.is_local_url(url)):  # no file:// or plain http to another host
+        raise VerificationError(_("unexpected download address {url}; refusing it", url=url))
     ui.debug(f"GET {url}")
     req = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=60) as resp:
@@ -46,12 +57,23 @@ def _get(url: str, accept: str = "application/octet-stream") -> bytes:
 
 def latest_release() -> dict:
     """Latest release metadata: tag, version, page URL, wheel URL, wheel digest and SHA256SUMS URL."""
-    url = os.environ.get("ROLEHOP_RELEASES_URL", API)
-    data = json.loads(_get(url, accept="application/vnd.github+json"))
+    feed = os.environ.get("ROLEHOP_RELEASES_URL")
+    if feed and not paths.is_local_url(feed):  # whoever serves the feed would choose the wheel and its checksums
+        raise VerificationError(_("ROLEHOP_RELEASES_URL may only point to this computer (it is meant for tests). Unset it."))
+    data = json.loads(_get(feed or API, accept="application/vnd.github+json"))
     tag = data.get("tag_name") or ""
     assets = {str(a.get("name", "")): a for a in data.get("assets", [])}
+    if any("/" in name or "\\" in name or name.startswith(".") for name in assets):
+        raise VerificationError(_("unexpected file in the release: {name}; refusing it",
+                                  name=next(n for n in assets if "/" in n or "\\" in n or n.startswith("."))))
     wheel = next((a for name, a in assets.items() if name.endswith(".whl")), None)
     sums = assets.get("SHA256SUMS")
+    if wheel is not None:
+        if not WHEEL_RE.fullmatch(wheel["name"]):  # it becomes a file name: no paths, no other packages
+            raise VerificationError(_("unexpected file in the release: {name}; refusing it", name=wheel["name"]))
+        _check_source(str(wheel.get("browser_download_url", "")), bool(feed))
+    if sums is not None:
+        _check_source(str(sums.get("browser_download_url", "")), bool(feed))
     digest = str((wheel or {}).get("digest") or "")
     return {
         "tag": tag,
@@ -119,6 +141,11 @@ def cmd_upgrade(args) -> int:
     import urllib.error
     try:
         rel = latest_release()
+    except VerificationError as exc:
+        ui.echo("✗ " + _("Not upgrading: {reason}.", reason=exc), err=True)
+        ui.fix(_("do not install this release by hand; report it at {url}", url=f"https://github.com/{REPO}/issues"),
+               indent=2, err=True)
+        return 1
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             ui.echo("✗ " + _("{repo} has no published releases on GitHub yet.", repo=REPO), err=True)

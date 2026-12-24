@@ -79,6 +79,9 @@ def english_by_default(monkeypatch, tmp_path_factory):
     monkeypatch.setenv("ROLEHOP_SETTINGS", str(settings))
     monkeypatch.delenv("AWSORG_SETTINGS", raising=False)
     monkeypatch.setattr(rolehop.paths, "SETTINGS_PATH", settings)
+    state = tmp_path_factory.mktemp("state")  # never touch the real ~/.local/state/rolehop, whatever the test does
+    monkeypatch.setenv("XDG_STATE_HOME", str(state))
+    monkeypatch.setattr(rolehop.paths, "STATE_DIR", state / "rolehop")
     cli_cache = tmp_path_factory.mktemp("cli-cache")  # never touch the real ~/.aws/cli/cache
     monkeypatch.setenv("ROLEHOP_CLI_CACHE", str(cli_cache))
     monkeypatch.setattr(rolehop.paths, "CLI_CACHE", cli_cache)
@@ -89,3 +92,34 @@ def english_by_default(monkeypatch, tmp_path_factory):
     i18n.set_language(None)
     yield
     i18n.set_language(None)
+
+
+LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost"}
+
+
+class NetworkBlocked(AssertionError):
+    pass
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """Tests never reach the network (CONTRIBUTING.md): only the local mock servers on 127.0.0.1 are allowed.
+
+    A test that tries to connect anywhere else, or even to resolve a name, fails instead of silently calling AWS or GitHub.
+    """
+    import socket
+    real_connect, real_getaddrinfo = socket.socket.connect, socket.getaddrinfo
+
+    def connect(sock, address):
+        host = address[0] if isinstance(address, tuple) else address
+        if isinstance(host, str) and host not in LOCAL_HOSTS and sock.family != socket.AF_UNIX:
+            raise NetworkBlocked(f"test tried to connect to {address!r}: tests must not use the network")
+        return real_connect(sock, address)
+
+    def getaddrinfo(host, *args, **kwargs):
+        if host not in LOCAL_HOSTS and host is not None:
+            raise NetworkBlocked(f"test tried to resolve {host!r}: tests must not use the network")
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)

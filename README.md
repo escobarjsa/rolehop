@@ -37,7 +37,7 @@ With `rolehop`, one `rolehop login` per organization unlocks every account and r
 Requires Python 3.11+ and AWS CLI v2 (2.22+). Linux, WSL or macOS.
 
 ```bash
-uv tool install https://github.com/escobarjsa/rolehop/releases/download/v1.9.0/rolehop-1.9.0-py3-none-any.whl
+uv tool install https://github.com/escobarjsa/rolehop/releases/download/v1.10.0/rolehop-1.10.0-py3-none-any.whl
 rolehop setup
 ```
 
@@ -93,8 +93,8 @@ See the [configuration reference](https://escobarjsa.github.io/rolehop/guide/con
 
 | Agent | Instructions | Expiry hook |
 |---|---|---|
-| Claude Code | `~/.claude/rules/aws.md` | ✅ + `deny` rules |
-| OpenAI Codex CLI | `~/.codex/AGENTS.md` | ✅ |
+| Claude Code | `~/.claude/rules/aws.md` | ✅ + command guard + `deny` rules |
+| OpenAI Codex CLI | `~/.codex/AGENTS.md` | ✅ + command guard |
 | Kiro | `~/.kiro/steering/aws.md` | - |
 | GitHub Copilot CLI | `~/.copilot/copilot-instructions.md` | ✅ |
 | Gemini CLI | `~/.gemini/GEMINI.md` | ✅ |

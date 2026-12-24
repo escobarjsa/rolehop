@@ -221,7 +221,7 @@ def test_cached_token_errors(sample):
 def test_portal_get_errors(monkeypatch, exc, message):
     def boom(*a, **kw):
         raise exc
-    monkeypatch.setattr("urllib.request.urlopen", boom)
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", lambda self, req, *a, **kw: boom(req, None))
     with pytest.raises(errors.PortalError, match=message):
         portal_api.portal_get("us-east-1", "/assignment/accounts", "token", {})
 

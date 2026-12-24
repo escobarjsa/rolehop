@@ -1,0 +1,8 @@
+{
+  "ROLEHOP_PORTAL_ENDPOINT may only point to this computer (it is meant for tests), so it is ignored and nothing was sent. Unset it.": "ROLEHOP_PORTAL_ENDPOINT solo puede apuntar a este equipo (es para pruebas), así que se ignoró y no se envió nada. Quítala.",
+  "ROLEHOP_RELEASES_URL may only point to this computer (it is meant for tests). Unset it.": "ROLEHOP_RELEASES_URL solo puede apuntar a este equipo (es para pruebas). Quítala.",
+  "unexpected download address {url}; refusing it": "dirección de descarga inesperada {url}; se rechaza",
+  "unexpected file in the release: {name}; refusing it": "archivo inesperado en la versión: {name}; se rechaza",
+  "{agent}: kept {path}, which was not written by rolehop": "{agent}: se conservó {path}, que no escribió rolehop",
+  "{agent}: {path} exists and was not written by rolehop, so it was left alone. Move it, then run: rolehop agent install {key}": "{agent}: {path} ya existe y no lo escribió rolehop, así que no se tocó. Muévelo y luego ejecuta: rolehop agent install {key}"
+}

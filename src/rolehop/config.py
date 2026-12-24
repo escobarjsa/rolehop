@@ -13,9 +13,9 @@ from rolehop import errors, files, paths, ui
 from rolehop.i18n import _
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
-# Values written to ~/.aws/config: no whitespace, newlines, brackets or comment characters.
-VAL_RE = re.compile(r"^[^\s\[\]#;]+$")
-URL_RE = re.compile(r"^https://[A-Za-z0-9.-]+(:\d+)?(/[^\s\[\]#;]*)?$")
+# Values written to ~/.aws/config: no whitespace, control characters, brackets or comment characters.
+VAL_RE = re.compile(r"^[^\s\x00-\x1f\x7f-\x9f\[\]#;]+$")
+URL_RE = re.compile(r"^https://[A-Za-z0-9.-]+(:\d+)?(/[^\s\x00-\x1f\x7f-\x9f\[\]#;]*)?$")
 REGION_RE = re.compile(r"^[a-z]{2}(-[a-z]+)+-\d$")
 ARN_RE = re.compile(r"^arn:aws[\w-]*:iam::\d{12}:role/[\w+=,.@/-]+$")
 
@@ -54,7 +54,7 @@ def load_orgs(path: Path | None = None) -> list[dict]:
             if not isinstance(org.get(key), str) or not org.get(key):
                 raise bad(_("An organization is missing '{key}' (a quoted string).", key=key))
         name = org["name"]
-        if not NAME_RE.match(name):
+        if not NAME_RE.fullmatch(name):
             raise bad(_("Invalid organization name: {name} (use lowercase letters, digits, - or _).", name=repr(name)))
         if name in seen:
             raise bad(_("Duplicate organization: {name}", name=name))
@@ -65,11 +65,11 @@ def load_orgs(path: Path | None = None) -> list[dict]:
         org.setdefault("roles", {})
         org.setdefault("accounts", [])
         org.setdefault("assume_roles", [])
-        if not URL_RE.match(org["start_url"]):
+        if not URL_RE.fullmatch(org["start_url"]):
             raise bad(_("[{org}] invalid start_url: {value} (expected https://<name>.awsapps.com/start)",
                         org=name, value=repr(org["start_url"])))
         for key in ("sso_region", "region"):
-            if not isinstance(org[key], str) or not REGION_RE.match(org[key]):
+            if not isinstance(org[key], str) or not REGION_RE.fullmatch(org[key]):
                 raise bad(_("[{org}] invalid {key}: {value} (e.g. us-east-1)", org=name, key=key, value=repr(org[key])))
         if org["login_flow"] not in ("device", "pkce"):
             raise bad(_('[{org}] login_flow must be "device" or "pkce".', org=name))
@@ -78,14 +78,14 @@ def load_orgs(path: Path | None = None) -> list[dict]:
         if not isinstance(org["roles"], dict):
             raise bad(_('[{org}] [org.roles] must be a table (alias = "PermissionSet").', org=name))
         for alias, ps in org["roles"].items():
-            if not NAME_RE.match(alias) or not isinstance(ps, str) or not VAL_RE.match(ps):
+            if not NAME_RE.fullmatch(alias) or not isinstance(ps, str) or not VAL_RE.fullmatch(ps):
                 raise bad(_("[{org}] invalid role in [org.roles]: {alias} = {value}", org=name, alias=alias, value=repr(ps)))
         if not isinstance(org["accounts"], list) or not isinstance(org["assume_roles"], list):
             raise bad(_("[{org}] accounts and assume_roles must be arrays of tables.", org=name))
         for acc in org["accounts"]:
             if not isinstance(acc, dict) or not acc.get("name") or not acc.get("id"):
                 raise bad(_("[{org}] each account needs 'name' and 'id'.", org=name))
-            if not isinstance(acc["name"], str) or not NAME_RE.match(acc["name"]):
+            if not isinstance(acc["name"], str) or not NAME_RE.fullmatch(acc["name"]):
                 raise bad(_("[{org}] invalid account name: {value} (a string of lowercase letters, digits, - or _)",
                             org=name, value=repr(acc["name"])))
             if not re.fullmatch(r"\d{12}", str(acc["id"])):
@@ -96,10 +96,10 @@ def load_orgs(path: Path | None = None) -> list[dict]:
                 raise bad(_('[{org}] roles for account {account} must be a list, e.g. ["admin"].',
                             org=name, account=acc["name"]))
             for role in acc["roles"]:
-                if not isinstance(role, str) or not VAL_RE.match(role):
+                if not isinstance(role, str) or not VAL_RE.fullmatch(role):
                     raise bad(_("[{org}] invalid role in account {account}: {value}",
                                 org=name, account=acc["name"], value=repr(role)))
-            if "region" in acc and (not isinstance(acc["region"], str) or not REGION_RE.match(acc["region"])):
+            if "region" in acc and (not isinstance(acc["region"], str) or not REGION_RE.fullmatch(acc["region"])):
                 raise bad(_("[{org}] invalid region in account {account}: {value}",
                             org=name, account=acc["name"], value=repr(acc["region"])))
         sources = {f"{a['name']}-{k}" for a in org["accounts"] for k, _r in role_pairs(org, a)}
@@ -107,14 +107,14 @@ def load_orgs(path: Path | None = None) -> list[dict]:
             for k in ("name", "role_arn", "source"):
                 if not isinstance(ar, dict) or not isinstance(ar.get(k), str) or not ar.get(k):
                     raise bad(_("[{org}] each [[org.assume_roles]] needs '{key}'.", org=name, key=k))
-            if not NAME_RE.match(ar["name"]):
+            if not NAME_RE.fullmatch(ar["name"]):
                 raise bad(_("[{org}] invalid name in assume_roles: {value}", org=name, value=repr(ar["name"])))
-            if not ARN_RE.match(ar["role_arn"]):
+            if not ARN_RE.fullmatch(ar["role_arn"]):
                 raise bad(_("[{org}] invalid role_arn: {value}", org=name, value=repr(ar["role_arn"])))
             if ar["source"] not in sources:
                 raise bad(_("[{org}] unknown source in assume_roles: {value} (valid: {valid})",
                             org=name, value=repr(ar["source"]), valid=", ".join(sorted(sources))))
-            if "external_id" in ar and (not isinstance(ar["external_id"], str) or not VAL_RE.match(ar["external_id"])):
+            if "external_id" in ar and (not isinstance(ar["external_id"], str) or not VAL_RE.fullmatch(ar["external_id"])):
                 raise bad(_("[{org}] invalid external_id in assume_roles {name}", org=name, name=ar["name"]))
             if "duration_seconds" in ar and not isinstance(ar["duration_seconds"], int):
                 raise bad(_("[{org}] duration_seconds must be an integer", org=name))
