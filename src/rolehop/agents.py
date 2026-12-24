@@ -54,7 +54,7 @@ CLAUDE_DENY = [
     "Bash(rolehop agent uninstall *)", "Bash(rolehop uninstall *)", "Bash(rolehop hook *)", "Bash(aws history show*)",
     # The Edit and Write tools must not switch the guard off either.
     "Edit(~/.claude/settings.json)", "Edit(~/.claude/settings.local.json)", "Edit(~/.claude/.rolehop-deny.json)",
-    "Edit(~/.codex/hooks.json)",
+    "Edit(~/.codex/hooks.json)", "Edit(~/.local/bin/rolehop)", "Edit(~/.local/bin/awslogin)",
 ]
 # Rules of older versions that the ones above replace. Removed only when rolehop recorded that it added them.
 SUPERSEDED_DENY = ["Bash(aws configure get *)", "Bash(aws * configure get *)", "Bash(aws --debug*)", "Bash(aws * --debug*)"]
@@ -326,7 +326,9 @@ def install_hooks(agent: Agent, home: Path, ch: Changes) -> None:
     if fmt == "claude":
         _merge_nested_hooks(data, "PostToolUse", "Bash", _hook_cmd("claude"))
         _merge_nested_hooks(data, "PostToolUseFailure", "Bash", _hook_cmd("claude"))
-        _merge_nested_hooks(data, "PreToolUse", "Bash|Monitor", _hook_cmd("claude", "pre-tool"))  # both run commands
+        # Bash and Monitor run commands; Edit, Write and the rest could replace the hook or switch hooks off.
+        _merge_nested_hooks(data, "PreToolUse", "Bash|Monitor|Edit|Write|MultiEdit|NotebookEdit",
+                            _hook_cmd("claude", "pre-tool"))
         _merge_nested_hooks(data, "CwdChanged", None, f"{shlex.quote(rolehop_command())} hook cwd")
         perms = data.setdefault("permissions", {})
         deny = perms.setdefault("deny", [])
@@ -339,7 +341,7 @@ def install_hooks(agent: Agent, home: Path, ch: Changes) -> None:
         if (added or outdated) and not ch.dry_run:  # rules the user already had are theirs: uninstall must leave them
             _save_record(record, [rule for rule in recorded if rule not in outdated] + added)
     elif fmt == "codex":
-        _merge_nested_hooks(data, "PreToolUse", "Bash", _hook_cmd("codex", "pre-tool"))
+        _merge_nested_hooks(data, "PreToolUse", "Bash|apply_patch", _hook_cmd("codex", "pre-tool"))  # apply_patch edits files
         _merge_nested_hooks(data, "PostToolUse", "Bash", _hook_cmd("codex"))
     elif fmt == "gemini":
         _merge_nested_hooks(data, "AfterTool", "run_shell_command", _hook_cmd("gemini"))

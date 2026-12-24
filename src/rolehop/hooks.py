@@ -52,7 +52,15 @@ MAX_DEPTH = 6              # nested bash -c / eval levels that are parsed (deepe
 PUNCTUATION = "();<>|&\n`"
 SEPARATOR_CHARS = set(";&|()\n`")
 REDIRECT_CHARS = set("<>&")
-HEREDOC_RE = re.compile(r"(?<!<)<<(-?)\s*(['\"]?)([A-Za-z_][\w.-]*)\2")
+# The whole delimiter word: the shell removes its quotes and backslashes (`<<E"OF"` ends at a line `EOF`).
+HEREDOC_RE = re.compile(r"(?<!<)<<(-?)[ \t]*((?:[^\s;&|<>()'\"\\]|'[^'\n]*'|\"[^\"\n]*\"|\\.)+)")
+UNQUOTE_RE = re.compile(r"'([^']*)'|\"([^\"]*)\"|\\(.)")
+REUSED_BODY_RE = re.compile(r"\||[<>]\(")  # a here-document whose output goes to a pipe or process substitution
+# On Codex, programs that keep reading lines and run them (Codex can type those lines later, without any hook).
+CODEX_STDIN_RE = re.compile(r"\bread\b[^\n]{0,200}?\beval\b|\bsystem\s*\(\s*\$0|\bsystem\s+\$_|\bexec\s*\(\s*input\s*\("
+                            r"|(?:^|[;&]\s*)xargs\b[^|;\n]{0,200}?\b(?:sh|bash|zsh|dash)\s+-c\b")
+ANSI_C_RE = re.compile(r"\\(?:x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{1,4})|U([0-9a-fA-F]{1,8})|([0-7]{1,3})|c(.)|(.))", re.S)
+ANSI_C_SIMPLE = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "v": "\v"}
 
 # Fields where each agent delivers the command and its output (tried in order).
 COMMAND_KEYS = (("tool_input", "command"), ("toolArgs", "command"), ("tool_input", "cmd"), ("command",))
@@ -62,6 +70,8 @@ ERROR_KEYS = (("error",), ("tool_response", "error"), ("tool_result", "error"), 
 COMBINED_KEYS = (("tool_response", "llmContent"), ("tool_response", "returnDisplay"), ("tool_response", "output"),
                  ("toolResult", "textResultForLlm"), ("tool_result", "textResultForLlm"), ("tool_response",))
 TOOL_KEYS = (("tool_name",), ("toolName",), ("tool",))
+EDIT_TOOLS = {"edit", "write", "multiedit", "notebookedit", "apply_patch"}  # Claude Code's file tools, Codex's patch
+PATCH_FILE_RE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$", re.M)
 SHELL_TOOLS = {"bash", "shell", "run_shell_command", "execute_command", "exec_command", "local_shell", "terminal",
                "execute_bash", "monitor"}  # Claude Code's Monitor tool runs shell commands too
 
@@ -90,17 +100,46 @@ def _tokens(cmd: str) -> list[str]:
 
 
 def _writes_only(owner: str) -> bool:
-    """True if the command that owns a here-document only writes it somewhere (`cat > notes.md <<EOF`)."""
+    """True if the command that owns a here-document only writes it somewhere (`cat > notes.md <<EOF`), or reads it as a
+    message (`git commit -F -`, `gh pr create --body-file -`)."""
     words = owner.split()
-    return bool(words) and _program(words[0]) in ("cat", "tee")
+    if not words:
+        return False
+    program = _program(words[0])
+    if program in ("cat", "tee"):
+        return True
+    if program in MESSAGE_PROGRAMS:
+        return any(w in ("-F-", "--file=-", "--body-file=-", "--notes-file=-")
+                   or (w in ("-F", "--file", "--body-file", "--notes-file") and words[k + 1:k + 2] == ["-"])
+                   for k, w in enumerate(words))
+    return False
 
 
-def _preprocess(cmd: str) -> str:
+def _ansi_c(body: str) -> str:
+    """The text of a `$'…'` string, escapes decoded like bash does."""
+    def decode(match: re.Match) -> str:
+        hexa, uni, wide, octal, control, other = match.groups()
+        try:
+            if hexa or uni or wide:
+                return chr(int(hexa or uni or wide, 16))
+            if octal:
+                return chr(int(octal, 8) & 0xFF)
+        except ValueError:
+            return ""
+        if control:
+            return chr(ord(control) & 0x1F)
+        other = other or ""
+        return ANSI_C_SIMPLE.get(other, other if other in "\\'\"?" else "\\" + other)
+    return ANSI_C_RE.sub(decode, body)
+
+
+def _preprocess(cmd: str, unclosed: list[bool] | None = None) -> str:
     """Join line continuations, drop comments, and drop here-document bodies that are only written to a file.
 
     One linear pass with a stack of contexts (quotes, `$(…)`), so `echo "<<EOF"` or `# see <<EOF` start nothing, while
     `git commit -m "$(cat <<'EOF' … EOF)"` is understood. Bodies fed to a shell, `source` or a pipe stay as commands.
     """
+    import bisect
     cmd = cmd.replace("\\\n", "")  # bash joins the two lines, even inside a word
     out: list[str] = []
     line: list[str] = []           # the current output line
@@ -108,6 +147,7 @@ def _preprocess(cmd: str) -> str:
     owner_start = 0                # where the current simple command starts in `line`
     stack = [""]                   # "" code, "'" or '"' quoted, "(" inside $( … ) or ( … )
     pending: list[tuple[str, bool, bool, int]] = []  # delimiter, <<-, only written, offset in `line`
+    lines: dict[tuple[bool, str], list[int]] | None = None
     i, n = 0, len(cmd)
 
     def emit(text: str) -> None:
@@ -138,6 +178,15 @@ def _preprocess(cmd: str) -> str:
             emit(cmd[i:i + 2])
             i += 2
             continue
+        elif c == "$" and cmd.startswith("$'", i):  # $'…': backslash escapes, `\'` included; decoded for the tokenizer
+            j = i + 2
+            while j < n and cmd[j] != "'":
+                j += 2 if cmd[j] == "\\" else 1
+            if j < n:
+                emit("'" + _ansi_c(cmd[i + 2:j]).replace("'", "'\\''") + "'")
+                i = j + 1
+                continue
+            stack.append("'")  # never closed: the rest is quoted text, and `unclosed` reports it
         elif c in "'\"":
             stack.append(c)
         elif c == "(":
@@ -153,16 +202,20 @@ def _preprocess(cmd: str) -> str:
             i += 1
             owner_start = line_len
             continue
-        elif c == "#" and (i == 0 or cmd[i - 1] in " \t\n;&|()"):
+        elif c == "#" and (i == 0 or cmd[i - 1] in " \t\n;&|)"
+                           or (cmd[i - 1] == "(" and (i < 2 or cmd[i - 2] in " \t\n;&|($<>"))):
+            # Not after `@(`, `*(` or `name(`: those are extended globs or zsh qualifiers, where `#` is not a comment.
             end = cmd.find("\n", i)
             i = n if end == -1 else end
             continue
         elif c == "<" and cmd.startswith("<<", i) and not cmd.startswith("<<<", i) and (i == 0 or cmd[i - 1] != "<"):
             match = HEREDOC_RE.match(cmd, i) if len(pending) < 10 else None
-            if match:
+            delimiter = UNQUOTE_RE.sub(lambda m: m.group(1) or m.group(2) or m.group(3) or "", match.group(2)) if match \
+                else ""
+            if match and delimiter:
                 offset = line_len
                 owner = "".join(line)[owner_start:]
-                pending.append((match.group(3), bool(match.group(1)), _writes_only(owner), offset))
+                pending.append((delimiter, bool(match.group(1)), _writes_only(owner), offset))
                 emit(cmd[i:match.end()])
                 i = match.end()
                 continue
@@ -171,24 +224,27 @@ def _preprocess(cmd: str) -> str:
             i += 1
             text = "".join(line)
             for delimiter, dash, written, offset in pending:
-                if not written or "|" in text[offset:]:  # `bash <<EOF`, `cat <<EOF | bash`: the body is read as
-                    continue                             # commands, so there is nothing to skip and nothing to search
-                body_end = i
-                while body_end <= n:  # find the delimiter line, once: the skipped body is never scanned again
-                    end = cmd.find("\n", body_end)
-                    end = n if end == -1 else end
-                    if (cmd[body_end:end].lstrip("\t") if dash else cmd[body_end:end]) == delimiter:
-                        break
-                    if end == n:
-                        body_end = n
-                        break
-                    body_end = end + 1
-                i = min(cmd.find("\n", body_end) + 1 or n, n) if body_end < n else n
+                # `bash <<EOF`, `cat <<EOF | bash`, `cat <<EOF > >(bash)`: the body is read as commands, so there is
+                # nothing to skip and nothing to search.
+                if not written or REUSED_BODY_RE.search(text, offset):
+                    continue
+                if lines is None:  # where each line starts, built once: finding a delimiter never rescans the text
+                    lines, start = {}, 0
+                    for raw in cmd.split("\n"):
+                        lines.setdefault((False, raw), []).append(start)
+                        lines.setdefault((True, raw.lstrip("\t")), []).append(start)
+                        start += len(raw) + 1
+                starts = lines.get((dash, delimiter), [])
+                k = bisect.bisect_left(starts, i)
+                if k < len(starts):  # no delimiter line: the guard may have misread it, so the rest stays commands
+                    i = min(cmd.find("\n", starts[k]) + 1 or n, n)
             pending = []
             line, line_len, owner_start = [], 0, 0
             continue
         emit(c)
         i += 1
+    if unclosed is not None and len(stack) > 1:  # a quote or $( never closed: the shell and the guard may disagree
+        unclosed.append(True)
     return "".join(out)
 
 
@@ -265,6 +321,7 @@ def _command(words: list[str], here: list[str], redirects: list[tuple[str, str]]
     if depth > MAX_DEPTH:  # e.g. `find -exec find -exec …`: never recurse without a bound
         return [UNKNOWN]
     i, wrapped, fed = 0, False, False
+    alone: list[Command] = []  # a wrapper with no command after it (`gdb`, `env`) is the program itself
 
     def result(word: str, program: str, args: list[str], dynamic: bool = False) -> list[Command]:
         # An AWS program whose arguments come from stdin (xargs) or from variables ("$@") is checked as text too.
@@ -337,6 +394,7 @@ def _command(words: list[str], here: list[str], redirects: list[tuple[str, str]]
             if program == "command" and words[i:i + 1] in (["-v"], ["-V"]):  # only asks where the program is
                 return []
             wrapped, fed = True, fed or program in FED_BY_STDIN
+            alone = alone or result(word, program, words[i:])
             continue
         if program in RUNNERS and words[i:i + 1] and words[i] in RUNNERS[program]:
             i += 2 if program == "direnv" else 1  # direnv exec DIR COMMAND
@@ -350,7 +408,7 @@ def _command(words: list[str], here: list[str], redirects: list[tuple[str, str]]
         if wrapped and DURATION_RE.match(word):
             continue
         return result(word, program, words[i:])
-    return [("", "", [], False, redirects)] if redirects else []
+    return alone or ([("", "", [], False, redirects)] if redirects else [])
 
 
 def _too_big(cmd: str) -> bool:
@@ -436,7 +494,8 @@ AWS_CREDENTIAL_COMMANDS = {("configure", "export-credentials"), ("sso", "get-rol
                            ("sts", "assume-role-with-web-identity"), ("sts", "get-session-token"),
                            ("sts", "get-federation-token"), ("cognito-identity", "get-credentials-for-identity"),
                            ("sts", "assume-root"), ("iam", "create-service-specific-credential"),
-                           ("iam", "create-login-profile"), ("history", "show")}  # history: once cli_history is on
+                           ("iam", "create-login-profile"), ("iam", "update-login-profile"),
+                           ("iam", "reset-service-specific-credential"), ("history", "show")}  # history: if cli_history is on
 AWS_LOGIN_COMMANDS = {("sso", "login"), ("configure", "sso"), ("configure", "sso-session"), ("login",)}
 AWS_CONFIG_COMMANDS = {("configure", "set"), ("configure", "import"), ("configure", "add-model")}
 # Variables that point AWS tools at another server, configuration or model: they would receive or redirect the token.
@@ -470,20 +529,29 @@ MESSAGE_OPTIONS = {"-m", "--message", "--body", "--title", "-t", "-b", "--notes"
 MESSAGE_PROGRAMS = {"git", "gh", "glab", "jj", "hg"}
 READ_SAFE = {"ls", "stat", "cd", "pushd", "test", "["}  # look at names, never at contents (du can: --files0-from)
 GLOB_CHARS = set("*?[")
+AWS_NAMES = {"sso", "cli", "credentials", "config"}  # what follows a .aws folder
+# Options that set the working directory of the command they run (`env -C ~/.aws cat credentials`, `tar -C`).
+DIR_OPTIONS = {"-C", "--chdir", "--directory", "--cwd", "-D", "--working-directory"}
+# With the working directory unknown (`cd -`, `cd "$d"`, CDPATH), these relative names may still be protected files.
+PROTECTED_RELATIVE_RE = re.compile(r"^(?:\./)*(?:(?:sso|cli|cache|rules|allow)(?:/|$)|credentials$|settings(?:\.local)?\.json$"
+                                   r"|hooks\.json$|config\.toml$|\.rolehop-deny\.json$|rolehop$|awslogin$|\.z?sh(?:env|rc)$"
+                                   r"|\.bashrc$|\.profile$)")
+ASSIGNERS = {"export", "declare", "typeset", "local", "readonly"}
 HOME_PREFIX_RE = re.compile(r"^(?:~[\w.-]*|\$HOME|\$\{HOME[^}]*\})(?=/|$)")
 PATH_SPLIT_RE = re.compile(r"[\s'\"(),=:<>]+")
-DEFAULT_RE = re.compile(r"\$\{[^}:+=?-]*:?[-+=?]([^}]*)\}")  # ${x:-word}: the shell may use word
+DEFAULT_RE = re.compile(r"\$\{[^{}$:+=?-]*:?[-+=?]([^{}]*)\}")  # ${x:-word}: the shell may use word
 ESCAPE_RE = re.compile(r"\\(?:x([0-9a-fA-F]{1,2})|u([0-9a-fA-F]{4})|([0-7]{1,3}))")  # $'\x65' and the like
-NORMALIZE_RE = re.compile(r"\$\{[^}]*\}|\$\(\s*\)|\$(?=['\"])|['\"\\`]")
-DYNAMIC_TEXT_RE = re.compile(r"\$\(|`|\$\{|\$['\"]|<\(|>\(|\beval\b|\bsource\b|(?:^|[\s;&|])\.\s|\{[^}\s]*,")
+NORMALIZE_RE = re.compile(r"\$\{[^{}]*\}|\$\(\s*\)|\$(?=['\"])|['\"\\`]")
+DYNAMIC_TEXT_RE = re.compile(r"\$\(|`|\$\{|\$['\"]|<\(|>\(|\beval\b|\bsource\b|(?:^|[\s;&|])\.\s|\{[^{}\s]*,")
 # What the text of a command may not contain, wherever it appears (quotes, escapes and ${x:-…} resolved first).
 SECRET_TEXT_RE = re.compile(r"export-credentials|get-role-credentials|configure\s+get\s+\S*(?:secret|token|access_key)"
                             r"|(?:^|\s)--d(?:e|eb|ebu|ebug)?\b|\.aws/+(?:\./)*(?:sso|cli|credentials)|\bsso\s+login\b"
-                            r"|\bconfigure\s+(?:sso|set|import)\b|\baws\s+login\b|\bawslogin\b|\brolehop\b[^;&|\n]*\blogin\b"
+                            r"|\bconfigure\s+(?:sso|set|import)\b|\baws\s+login\b|\bawslogin\b|\brolehop\b(?:(?!\brolehop\b)[^;&|\n])*\blogin\b"
                             r"|\bdirenv\s+(?:allow|permit|grant|edit)\b|create-access-key|\bassume-role|get-session-token"
                             r"|get-federation-token|get-credentials-for-identity|assume-root|create-service-specific-credential"
-                            r"|\bhistory\s+show\b")
-SUSPICIOUS_RE = re.compile(r"aws|rolehop|direnv|login|ENDPOINT|_CA_|SSL_CERT|\.claude|\.codex|history|\.a[^/\s]*/"
+                            r"|\bhistory\s+show\b|create-login-profile|update-login-profile|reset-service-specific-credential"
+                            r"|\brolehop\s+(?:agent\s+uninstall|uninstall|hook|_mark)\b")
+SUSPICIOUS_RE = re.compile(r"aws|rolehop|direnv|login|ENDPOINT|_CA_|SSL_CERT|\.claude|\.codex|history|\.a[^/\s.]*/"
                            r"|\.[?*\[]", re.I)
 # Files rolehop protects, as plain text: commands too big to parse are blocked when they mention one.
 PROTECTED_TEXT_RE = re.compile(r"\.(?:zshenv|zshrc|zprofile|zlogin|bashrc|bash_profile|bash_login|profile)\b|\.config/fish"
@@ -491,7 +559,7 @@ PROTECTED_TEXT_RE = re.compile(r"\.(?:zshenv|zshrc|zprofile|zlogin|bashrc|bash_p
                                r"|CLAUDE_ENV_FILE|site-packages|uv/tools|pipx")
 INTERACTIVE = SHELLS | INTERPRETERS | {"ipython", "irb", "pwsh", "powershell", "ssh", "mosh", "telnet", "tmux", "screen",
                                        "sqlite3", "psql", "mysql"}
-EDITORS = {"vim", "vi", "nvim", "emacs", "nano", "less", "more"}  # interactive even with a file
+EDITORS = {"vim", "vi", "nvim", "emacs", "nano", "less", "more", "gdb", "lldb", "rlwrap"}  # interactive even with a file
 
 CREDENTIALS = "it prints or creates AWS credentials"
 DEBUG = "aws --debug prints every request header, including the SSO token and credentials"
@@ -501,9 +569,14 @@ LOGIN = "signing in needs the user in the browser"
 REDIRECT = "it points AWS tools at another server, configuration or certificate, which could send the SSO token elsewhere"
 SELF = "it changes the agent's hooks, rules or permissions, or rolehop's own state"
 OPAQUE = "it builds part of the command at run time, so rolehop cannot check it"
+VARIABLE = "it puts a protected path in a variable or option, which hides what the command does with it"
 TOO_LONG = "it is too long to check"
 INTERACTIVE_REASON = "it starts an interactive program whose input rolehop cannot check"
 UNCHECKED = "rolehop could not check it"
+
+
+def _home() -> str:
+    return os.path.expanduser("~")
 
 
 def _aws_part(path: str) -> list[str] | None:
@@ -512,7 +585,17 @@ def _aws_part(path: str) -> list[str] | None:
     import posixpath
     parts = posixpath.normpath(path).split("/")
     for k, part in enumerate(parts):
-        if part == ".aws" or (part.startswith(".") and GLOB_CHARS & set(part) and fnmatch.fnmatch(".aws", part)):
+        if part == ".aws":
+            return parts[k + 1:]
+        if not part.startswith("."):
+            continue
+        # `~/.a*`, `~/.a[[:alpha:]]s` (fnmatch has no POSIX classes: each stands for one character). Only right in the
+        # home folder: `sed 's/.*/x/'` has a `.*` part too.
+        if GLOB_CHARS & set(part) and fnmatch.fnmatch(".aws", re.sub(r"\[\[:\w+:\]\]", "?", part)) and (
+                k == 0 or "/".join(parts[:k]) in (_home(), "~", "$HOME", "${HOME}", ".")):
+            return parts[k + 1:]
+        # `.{aws,x}`, `.a$x'ws'`, `.$d`: built at run time, anywhere in the path; an AWS name after it gives it away.
+        if set(part) & DYNAMIC_CHARS and parts[k + 1:k + 2] and parts[k + 1] in AWS_NAMES:
             return parts[k + 1:]
     return None
 
@@ -557,6 +640,49 @@ def _home_dynamic(word: str) -> bool:
     return bool(first) and bool(set(first) & (DYNAMIC_CHARS | {"{"})) and (first.startswith((".", "$", "{")))
 
 
+BRACE_RE = re.compile(r"\{[^{}\"':\s]*,[^{}\"':\s]*\}")  # brace expansion, not JSON ('{"a": 1, "b": 2}' has quotes)
+
+
+def _built(word: str) -> bool:
+    """A word the shell builds at run time: variables, substitutions, globs or brace expansion."""
+    return bool(set(word) & (DYNAMIC_CHARS | GLOB_CHARS)) or bool(BRACE_RE.search(word))
+
+
+def _assignments(tokens: list[str]) -> list[tuple[str, str]]:
+    """The variables a command line sets: `x=1 cmd`, `export x=1`, `declare -x x=1` (not `echo x=1`). Linear."""
+    found: list[tuple[str, str]] = []
+    start, assigner = True, False
+    for tok in tokens:
+        if tok and set(tok) <= SEPARATOR_CHARS:
+            start, assigner = True, False
+        elif (start or assigner) and ASSIGNMENT_RE.match(tok):
+            name, _sep, value = tok.partition("=")
+            found.append((name, value))
+        elif start and tok in ASSIGNERS:
+            start, assigner = False, True
+        elif not (assigner and tok.startswith("-")):
+            start = assigner = False
+    return found
+
+
+def _protected_dir(path: str) -> bool:
+    """A folder an agent must not work in through an option: ~/.aws, the agents' settings, rolehop's install."""
+    import posixpath
+    path = posixpath.normpath(path)
+    return (_aws_part(path) is not None or bool(SELF_DIR_RE.search(path)) or path.endswith("/.local/bin")
+            or bool(SELF_FILES_RE.search(path + "/")))
+
+
+def _hidden_path(value: str, home: str, cwd: str | None) -> str | None:
+    """Why a variable's value must not be set: it names ~/.aws or a protected file, hiding it from the checks."""
+    if _home_dynamic(value):
+        return CACHE
+    if not (value.startswith("/") or HOME_PREFIX_RE.match(value)):
+        return None
+    full = _expand(value, home, cwd) or value
+    return VARIABLE if _aws_part(full) is not None or SELF_FILES_RE.search(full) or _protected_dir(full) else None
+
+
 def guard_reason(cmd: str, cwd: str | None = None, interactive: bool = False) -> str | None:
     """Why the agent must not run this command, or None. Deny rules miss wrappers and options; this does not."""
     import os
@@ -564,15 +690,48 @@ def guard_reason(cmd: str, cwd: str | None = None, interactive: bool = False) ->
     if _too_big(cmd):  # parsing could exceed the hook's timeout, and agents run the command then
         return TOO_LONG if SUSPICIOUS_RE.search(cmd) or PROTECTED_TEXT_RE.search(cmd) else None
     home = os.path.expanduser("~")
-    clean = _preprocess(cmd)
+    unclosed: list[bool] = []
+    clean = _preprocess(cmd, unclosed)
     tokens = _tokens(clean)
     parsed = _parse(clean, tokens=tokens)  # one preprocessing and one tokenizing pass, shared
+    if unclosed and SUSPICIOUS_RE.search(cmd):  # an unclosed quote: the shell may read the rest differently
+        return UNCHECKED
+    if interactive and CODEX_STDIN_RE.search(clean):
+        return INTERACTIVE_REASON
     plain = not re.search(r"`|\$\(|\$_|\bxargs\b", clean)  # `ls` only reveals names when nothing reuses its output
-    runs_code = any(program in AWS_PROGRAMS | MAYBE_PROGRAMS | INTERPRETERS or PYTHON_RE.match(program)
-                    or program.endswith(".sh") or word.startswith("./") for word, program, _a, _d, _r in parsed)
-    static_keys = "--no-sign-request" in tokens or any(re.match(r"AWS_ACCESS_KEY_ID=\S", t) for t in tokens)
+    piped = any("|" in t for t in tokens if set(t) <= SEPARATOR_CHARS)
+    programs = {program for _w, program, _a, _d, _r in parsed}
+
+    def runs(word: str, program: str) -> bool:
+        return (program in AWS_PROGRAMS | MAYBE_PROGRAMS | INTERPRETERS or bool(PYTHON_RE.match(program))
+                or program.endswith(".sh") or word.startswith("./"))
+    runs_code = any(runs(word, program) for word, program, _a, _d, _r in parsed)
+    assignments = _assignments(tokens)
+    # LocalStack and similar fakes: only an `aws` call that signs with dummy keys (or not at all) and names no profile
+    # (`--profile` makes the CLI use the SSO profile even with keys in the environment). Decided per call.
+    keys = any(name == "AWS_ACCESS_KEY_ID" and value for name, value in assignments)
+    aws_calls = [args for _w, program, args, _d, _r in parsed if program == "aws"]
+    static_keys = bool(aws_calls) and not any(runs(w, p) and p != "aws" for w, p, _a, _d, _r in parsed) and all(
+        (keys or "--no-sign-request" in args) and not any(a == "--profile" or a.startswith("--profile=") for a in args)
+        for args in aws_calls)
+    search_only = bool(programs) and programs <= SEARCHERS | CONFIG_READERS | {"git"}  # `grep -rn AWS_CA_BUNDLE src`
+    for _name, value in assignments:  # `f=~/.aws/credentials; cat $f`, `D=--debug; aws … $D`
+        hidden = _hidden_path(value, home, cwd)
+        if hidden:
+            return hidden
+        if "aws" in programs and value.startswith("-") and value.lstrip("-") in ("d", "de", "deb", "debu", "debug"):
+            return DEBUG
+        if SECRET_TEXT_RE.search(value):
+            return OPAQUE
+    cdpath = any(name == "CDPATH" for name, _v in assignments)
+    for k, token in enumerate(tokens):  # `env -C ~/.aws cat credentials`, `uv run --directory ~/.aws …`, `tar -C`
+        option, _sep, value = token.partition("=")
+        if option in DIR_OPTIONS and (value or k + 1 < len(tokens)):
+            directory = _expand(value or tokens[k + 1], home, cwd)
+            if directory and _protected_dir(directory):
+                return VARIABLE
     for k, token in enumerate(tokens):  # variables, in any word: `export AWS_ENDPOINT_URL""_SSO=…`, `>> ~/.zshenv`
-        named = k == 0 or tokens[k - 1] not in UNSETTERS
+        named = (k == 0 or tokens[k - 1] not in UNSETTERS) and not search_only
         for name, _value in REDIRECT_ASSIGN_RE.findall(token):
             # LocalStack and similar fakes use static dummy keys (or no signing at all): then SSO is not involved.
             if name in SSO_ENDPOINT_VARS or not (name.startswith("AWS_ENDPOINT_URL") and static_keys):
@@ -580,9 +739,18 @@ def guard_reason(cmd: str, cwd: str | None = None, interactive: bool = False) ->
         if named and (REDIRECT_NAME_RE.match(token) or (runs_code and CA_RE.search(token))):
             return REDIRECT
     text: list[str] = []  # the words that are commands, for the text check (not messages, echo or search patterns)
+    unknown = False       # the working directory cannot be told (`cd -`, `cd "$d"`, CDPATH)
     for word, program, args, _dynamic, redirects in parsed:
         for op, target in redirects:
-            if op in ("<<", "<<-", "<<<"):
+            if op == "<<<":  # a here-string's text can become a file name: `xargs cat <<< ~/.aws/credentials`
+                full = _expand(target, home, cwd) or target
+                rest = _aws_part(full)
+                if rest is not None and not _is_config(rest):
+                    return CACHE
+                if SELF_FILES_RE.search(full):
+                    return SELF
+                continue
+            if op in ("<<", "<<-"):
                 continue
             path = _expand(target, home, cwd) or target
             rest = _aws_part(path) if ".a" in path else None
@@ -591,13 +759,18 @@ def guard_reason(cmd: str, cwd: str | None = None, interactive: bool = False) ->
             if rest is not None and not _is_config(rest):
                 return CACHE
         if program in ("cd", "pushd"):
-            if args and set(args[0]) & DYNAMIC_CHARS and ".aws" in _normalized(args[0]):
-                cwd = posixpath.join(home, ".aws")
-            elif args and not args[0].startswith("-"):
-                target_dir = _expand(args[0], home, cwd if cwd is not None else "")
-                cwd = posixpath.normpath(target_dir) if target_dir else cwd
-            else:
-                cwd = home
+            targets = [a for a in args if a == "-" or not a.startswith("-")]  # skips -P, -L, -e, --
+            dest = targets[0] if targets else None
+            if dest is None:
+                cwd, unknown = home, False
+            elif set(dest) & DYNAMIC_CHARS and ".aws" in _normalized(dest):
+                cwd, unknown = posixpath.join(home, ".aws"), False
+            elif dest == "-" or set(dest) & (DYNAMIC_CHARS | GLOB_CHARS) or (
+                    cdpath and not dest.startswith(("/", "~", "."))):
+                unknown = True
+            elif not (unknown and not dest.startswith(("/", "~"))):
+                target_dir = _expand(dest, home, cwd if cwd is not None else "")
+                cwd, unknown = (posixpath.normpath(target_dir) if target_dir else cwd), False
             continue
         safe = program in READ_SAFE and plain
         positionals = [a for a in args if not a.startswith("-")]
@@ -608,7 +781,21 @@ def guard_reason(cmd: str, cwd: str | None = None, interactive: bool = False) ->
             scan = [a for n, a in enumerate(scan) if not (n and scan[n - 1] in MESSAGE_OPTIONS)]
         if not (program in TEXT_PROGRAMS or program in SEARCHERS or safe):
             text.append(" ".join(scan))
+        if program in TEXT_PROGRAMS and (not plain or piped or (program == "printf" and "-v" in args)):
+            for arg in args:  # printed text that becomes a file name: `echo ~/.aws/credentials | xargs cat`
+                full = _expand(arg, home, cwd) or arg
+                rest = _aws_part(full)
+                if rest is not None and not _is_config(rest):
+                    return CACHE
+                if SELF_FILES_RE.search(full):
+                    return SELF
         for arg in scan if program not in TEXT_PROGRAMS else []:
+            if unknown and not arg.startswith(("/", "~", "-", "$")) and PROTECTED_RELATIVE_RE.match(arg):
+                if re.match(r"(?:\./)*(?:sso|cli|cache|credentials)", arg):
+                    if not safe:
+                        return CACHE
+                elif not (reads or (program in COPIERS and positionals and arg != positionals[-1])):
+                    return SELF
             if not safe and _home_dynamic(arg):
                 return CACHE
             full = _expand(arg, home, cwd) or arg
@@ -617,7 +804,9 @@ def guard_reason(cmd: str, cwd: str | None = None, interactive: bool = False) ->
                 return SELF
             if program in REMOVERS and SELF_DIR_RE.search(full):
                 return SELF
-            pieces = _candidates(arg) + ([full] if cwd is not None and not arg.startswith("-") else [])
+            # The whole path too: `_candidates` splits at `:`, which `[[:alpha:]]` contains.
+            pieces = _candidates(arg) + ([full] if (cwd is not None and not arg.startswith("-")) or full.startswith("/")
+                                         else [])
             for piece in pieces:
                 rest = _aws_part(_expand(piece, home, cwd) or piece)
                 if rest is None:
@@ -636,6 +825,12 @@ def guard_reason(cmd: str, cwd: str | None = None, interactive: bool = False) ->
             if any(arg in DEBUG_FLAGS or arg.startswith("--debug=") for arg in args):
                 return DEBUG
             words = _positionals(args, AWS_VALUE_OPTIONS)
+            # `aws sso $l`, `aws configure export-$c`, `aws {--debug,sts} …`, `-$x`: the subcommand or an option is
+            # chosen at run time.
+            if any(_built(w) for w in words[:2]) or any(BRACE_RE.search(a) or a.startswith(("-$", "--$", "-`")) for a in args):
+                return OPAQUE
+            if words == ["configure"]:  # prompts for keys and region, and writes them (stdin can answer)
+                return CONFIG
             pairs = set(zip(words, words[1:], strict=False))  # anywhere: an unknown option can push the subcommand further
             if pairs & AWS_CREDENTIAL_COMMANDS:
                 return CREDENTIALS
@@ -647,13 +842,15 @@ def guard_reason(cmd: str, cwd: str | None = None, interactive: bool = False) ->
                 return CONFIG
         elif program == "rolehop":
             words = _positionals(args, ROLEHOP_VALUE_OPTIONS)
+            if words[:1] and _built(words[0]):
+                return OPAQUE
             if words[:1] == ["login"] or (words[:1] in (["run"], ["refresh"]) and "--login" in args):
                 return LOGIN
             if words[:1] in (["_mark"], ["hook"], ["uninstall"]) or words[:2] == ["agent", "uninstall"]:
                 return SELF
         elif program == "awslogin":
             return LOGIN
-        elif program == "direnv" and args[:1] and args[0] in DIRENV_APPROVE:
+        elif program == "direnv" and args[:1] and (args[0] in DIRENV_APPROVE or _built(args[0])):
             return "only the user approves .envrc files"
     if SECRET_TEXT_RE.search(_normalized(" ; ".join(text))):  # whatever the syntax, these never appear in a command
         return OPAQUE
@@ -666,6 +863,8 @@ def guard_reason(cmd: str, cwd: str | None = None, interactive: bool = False) ->
 def _interactive(word: str, program: str, args: list[str], positionals: list[str],
                  redirects: list[tuple[str, str]]) -> bool:
     """A program that waits for typed input (Codex can type into it later, without any hook)."""
+    if program in ("source", ".") and args[:1] in (["/dev/stdin"], ["/dev/fd/0"], ["-"]) and not redirects:
+        return True
     if redirects or program in DEFERRED and args:
         return False
     if program in EDITORS or word == "/dev/stdin" or (program == "aws" and "--cli-auto-prompt" in args):
@@ -680,6 +879,26 @@ def paths_local(value: str) -> bool:
     return paths.is_local_url(value)
 
 
+def edit_reason(data: dict, cwd: str | None) -> str | None:
+    """Why a file edit (Claude Code's Edit/Write, Codex's apply_patch) must not happen, or None."""
+    import os
+    home = os.path.expanduser("~")
+    tool_input = data.get("tool_input")
+    tool_input = tool_input if isinstance(tool_input, dict) else {}
+    paths = [v for k in ("file_path", "notebook_path", "path") if isinstance(v := tool_input.get(k), str) and v]
+    for value in tool_input.values():  # apply_patch: `*** Update File: x`, `*** Move to: y` in the patch text
+        if isinstance(value, str):
+            paths += [a or b for a, b in PATCH_FILE_RE.findall(value)]
+    for path in paths:
+        full = _expand(path.strip(), home, cwd if cwd is not None else "") or path
+        rest = _aws_part(full)
+        if rest is not None:
+            return CONFIG if _is_config(rest) else CACHE
+        if SELF_FILES_RE.search(full) or _protected_dir(full):
+            return SELF
+    return None
+
+
 def pre_tool(fmt: str = "claude", stdin: str | None = None) -> int:
     """Pre-shell-command hook: refuse commands that expose credentials or need the user (exit code 2 blocks the call)."""
     try:
@@ -689,9 +908,19 @@ def pre_tool(fmt: str = "claude", stdin: str | None = None) -> int:
     if not isinstance(data, dict):
         return 0
     tool = _get(data, *TOOL_KEYS).lower()
+    cwd = _get(data, ("cwd",), ("tool_input", "workdir"), ("tool_input", "cwd")) or None
+    if tool in EDIT_TOOLS:
+        try:
+            reason = edit_reason(data, cwd)
+        except Exception:  # noqa: BLE001 - refuse rather than let an edit through unchecked
+            reason = UNCHECKED
+        if reason is None:
+            return 0
+        print(f"rolehop blocked this edit: {reason}. If the user needs this change, ask them to make it themselves.",
+              file=sys.stderr)
+        return 2
     if tool and tool not in SHELL_TOOLS:
         return 0
-    cwd = _get(data, ("cwd",), ("tool_input", "workdir"), ("tool_input", "cwd")) or None
     command = _get(data, *COMMAND_KEYS)
     try:
         reason = guard_reason(command, cwd, interactive=fmt == "codex")
