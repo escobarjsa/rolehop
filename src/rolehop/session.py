@@ -55,7 +55,8 @@ def aws_env() -> dict[str, str]:
     """Environment for the aws processes rolehop starts: without endpoint overrides, which would receive the SSO token
     (AWS_ENDPOINT_URL_SSO points GetRoleCredentials, and so the bearer token, at any server)."""
     import os
-    return {k: v for k, v in os.environ.items() if not k.startswith("AWS_ENDPOINT_URL")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("AWS_ENDPOINT_URL")}
+    return env | {"AWS_IGNORE_CONFIGURED_ENDPOINT_URLS": "true"}  # nor endpoint_url from ~/.aws/config
 
 
 def record_login(org: dict) -> None:

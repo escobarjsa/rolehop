@@ -37,7 +37,7 @@ With `rolehop`, one `rolehop login` per organization unlocks every account and r
 Requires Python 3.11+ and AWS CLI v2 (2.22+). Linux, WSL or macOS.
 
 ```bash
-uv tool install https://github.com/escobarjsa/rolehop/releases/download/v1.10.1/rolehop-1.10.1-py3-none-any.whl
+uv tool install https://github.com/escobarjsa/rolehop/releases/download/v1.10.2/rolehop-1.10.2-py3-none-any.whl
 rolehop setup
 ```
 

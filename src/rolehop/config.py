@@ -118,6 +118,9 @@ def load_orgs(path: Path | None = None) -> list[dict]:
                 raise bad(_("[{org}] invalid external_id in assume_roles {name}", org=name, name=ar["name"]))
             if "duration_seconds" in ar and not isinstance(ar["duration_seconds"], int):
                 raise bad(_("[{org}] duration_seconds must be an integer", org=name))
+            if "region" in ar and (not isinstance(ar["region"], str) or not REGION_RE.fullmatch(ar["region"])):
+                raise bad(_("[{org}] invalid region in assume_roles {name}: {value}", org=name, name=ar["name"],
+                            value=repr(ar["region"])))
     for org in orgs:
         pp = org.get("probe_profile")
         if pp and pp not in {r["profile"] for r in catalog([org])}:

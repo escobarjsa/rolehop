@@ -39,13 +39,22 @@ LEGACY_DENY = ["Bash(awsorg login *)", "Bash(awsorg run --login *)"]
 # (`aws --profile x configure export-credentials`). The pre-tool hook (hooks.guard_reason) also sees through wrappers.
 CLAUDE_DENY = [
     "Read(~/.aws/**)", "Edit(~/.aws/**)",
-    "Bash(aws configure export-credentials *)", "Bash(aws configure get *)", "Bash(aws sso get-role-credentials *)",
+    "Bash(aws configure export-credentials *)", "Bash(aws sso get-role-credentials *)",
+    "Bash(aws configure get *secret*)", "Bash(aws configure get *token*)", "Bash(aws configure get *access_key*)",
     "Bash(aws sso login *)", "Bash(awslogin *)", "Bash(rolehop login *)", "Bash(rolehop run --login *)",
     "Bash(claude-aws-run --login *)", "Bash(assume *)", "Bash(granted *)", "Bash(direnv allow *)",
-    "Bash(aws * configure export-credentials *)", "Bash(aws * configure get *)", "Bash(aws * sso get-role-credentials *)",
+    "Bash(aws * configure export-credentials *)", "Bash(aws * sso get-role-credentials *)",
+    "Bash(aws * configure get *secret*)", "Bash(aws * configure get *token*)", "Bash(aws * configure get *access_key*)",
     "Bash(aws * sso login *)", "Bash(rolehop * login *)", "Bash(rolehop run * --login *)", "Bash(rolehop _mark *)",
-    "Bash(aws --debug*)", "Bash(aws * --debug*)",  # --debug logs request headers: the SSO token and credentials
+    "Bash(aws --deb*)", "Bash(aws * --deb*)", "Bash(aws --d *)", "Bash(aws --de *)",  # --debug and its abbreviations
+    "Bash(aws configure set *)", "Bash(aws * configure set *)", "Bash(aws configure import *)",
+    "Bash(aws iam create-access-key *)", "Bash(aws sts assume-role *)", "Bash(aws sts get-session-token *)",
+    "Bash(aws sts get-federation-token *)", "Bash(aws login *)", "Bash(aws configure sso *)",
+    "Bash(direnv permit *)", "Bash(direnv grant *)", "Bash(direnv edit *)",
+    "Bash(rolehop agent uninstall *)", "Bash(rolehop uninstall *)", "Bash(rolehop hook *)",
 ]
+# Rules of older versions that the ones above replace. Removed only when rolehop recorded that it added them.
+SUPERSEDED_DENY = ["Bash(aws configure get *)", "Bash(aws * configure get *)", "Bash(aws --debug*)", "Bash(aws * --debug*)"]
 # Last line of the rules files rolehop writes: only a file carrying it (or the heading of an older version) is rolehop's.
 RULES_MARKER = "<!-- Managed by rolehop: `rolehop agent uninstall` removes this file. -->"
 LEGACY_RULES_HEADINGS = ("# AWS with rolehop", "# AWS con rolehop", "# AWS con awsorg")
@@ -239,7 +248,14 @@ def _save_record(path: Path, rules: list[str] | None) -> None:
 
 
 def _is_ours(cmd: str) -> bool:
-    return (("rolehop" in cmd or "awsorg" in cmd) and " hook " in cmd) or any(m in cmd for m in LEGACY_HOOK_MARKERS)
+    """A hook command rolehop (or awsorg, or the old kit) installed: `<path>/rolehop hook …`, not any command naming it."""
+    if any(m in cmd for m in LEGACY_HOOK_MARKERS):
+        return True
+    try:
+        words = shlex.split(cmd)
+    except ValueError:
+        return False
+    return len(words) > 1 and words[0].rsplit("/", 1)[-1] in ("rolehop", "awsorg") and words[1] == "hook"
 
 
 def _merge_nested_hooks(data: dict, event: str, matcher: str | None, command: str, timeout: int = 15) -> dict:
@@ -311,11 +327,14 @@ def install_hooks(agent: Agent, home: Path, ch: Changes) -> None:
         _merge_nested_hooks(data, "CwdChanged", None, f"{shlex.quote(rolehop_command())} hook cwd")
         perms = data.setdefault("permissions", {})
         deny = perms.setdefault("deny", [])
+        record = path.with_name(RECORD)
+        recorded = _load_record(record)
+        outdated = [rule for rule in SUPERSEDED_DENY if rule in recorded and rule in deny]
+        deny[:] = [rule for rule in deny if rule not in outdated]
         added = [rule for rule in CLAUDE_DENY if rule not in deny]
         deny.extend(added)
-        if added and not ch.dry_run:  # rules the user already had are theirs: uninstall must leave them
-            record = path.with_name(RECORD)
-            _save_record(record, _load_record(record) + added)
+        if (added or outdated) and not ch.dry_run:  # rules the user already had are theirs: uninstall must leave them
+            _save_record(record, [rule for rule in recorded if rule not in outdated] + added)
     elif fmt == "codex":
         _merge_nested_hooks(data, "PreToolUse", "Bash", _hook_cmd("codex", "pre-tool"))
         _merge_nested_hooks(data, "PostToolUse", "Bash", _hook_cmd("codex"))

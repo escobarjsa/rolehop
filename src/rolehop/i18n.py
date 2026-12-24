@@ -83,9 +83,8 @@ def write_language(code: str | None) -> None:
         rendered = ("true" if value else "false") if isinstance(value, bool) else json.dumps(value, ensure_ascii=False)
         lines.append(f"{key} = {rendered}")
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(target.name + ".tmp")
-    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    tmp.replace(target)
+    from rolehop import files
+    files.atomic_write(target, "\n".join(lines) + "\n")
     current.cache_clear()
 
 

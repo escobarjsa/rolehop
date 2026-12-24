@@ -746,7 +746,7 @@ def test_network_errors_do_not_trigger_renewal(portal, monkeypatch, capsys):  # 
     cli_, p = portal
     p.orgs.write_text(SAMPLE)
     assert cli_.main(["sync", "--quiet"]) == 0
-    monkeypatch.setenv("ROLEHOP_PORTAL_ENDPOINT", "http://127.0.0.1:9")  # nothing listens there
+    monkeypatch.setattr(portal_api, "ENDPOINT_FOR_TESTS", "http://127.0.0.1:9")  # nothing listens there
     monkeypatch.setattr(portal_api, "renew_access_token", lambda o: pytest.fail("network errors must not renew"))
     assert cli_.main(["refresh"]) == 1
     err = capsys.readouterr().err

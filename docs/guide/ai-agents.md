@@ -60,21 +60,23 @@ For Claude Code, `rolehop` also merges these `deny` rules into `~/.claude/settin
 ```text
 Read(~/.aws/**)          Edit(~/.aws/**)
 Bash(aws configure export-credentials *)    Bash(aws * configure export-credentials *)
-Bash(aws configure get *)                   Bash(aws * configure get *)
+Bash(aws configure get *secret*)   Bash(aws configure get *token*)   Bash(aws configure get *access_key*)
 Bash(aws sso get-role-credentials *)        Bash(aws * sso get-role-credentials *)
-Bash(aws sso login *)    Bash(aws * sso login *)    Bash(awslogin *)
-Bash(rolehop login *)    Bash(rolehop * login *)
-Bash(rolehop run --login *)    Bash(rolehop run * --login *)    Bash(rolehop _mark *)
-Bash(aws --debug*)       Bash(aws * --debug*)
+Bash(aws --deb*)   Bash(aws * --deb*)   Bash(aws --d *)   Bash(aws --de *)
+Bash(aws configure set *)   Bash(aws configure import *)   Bash(aws iam create-access-key *)
+Bash(aws sts assume-role *)   Bash(aws sts get-session-token *)   Bash(aws sts get-federation-token *)
+Bash(aws sso login *)    Bash(aws * sso login *)    Bash(aws login *)    Bash(aws configure sso *)    Bash(awslogin *)
+Bash(rolehop login *)    Bash(rolehop * login *)    Bash(rolehop run --login *)    Bash(rolehop run * --login *)
+Bash(rolehop _mark *)    Bash(rolehop hook *)    Bash(rolehop agent uninstall *)    Bash(rolehop uninstall *)
+Bash(direnv allow *)     Bash(direnv permit *)    Bash(direnv grant *)    Bash(direnv edit *)
 Bash(assume *)           Bash(granted *)
-Bash(direnv allow *)
 ```
 
 It records which rules it added: uninstalling removes only those, and rules you already had stay.
 
 ## The command guard
 
-Deny rules match the start of a command, so `sudo aws configure export-credentials` or `bash -c "…"` get past them. For Claude Code (its Bash and Monitor tools) and Codex, rolehop also installs a `PreToolUse` hook, `rolehop hook pre-tool`, that reads each shell command before it runs, the way a shell would: quotes, escapes, redirections, wrappers, shells, full paths, chains and options. It refuses commands that print credentials (including `aws --debug`), anything that reaches into `~/.aws` beyond `config`, endpoint and proxy overrides on AWS commands, sign-ins and `direnv allow`, and tells the agent why:
+Deny rules match the start of a command, so `sudo aws configure export-credentials` or `bash -c "…"` get past them. For Claude Code (its Bash and Monitor tools) and Codex, rolehop also installs a `PreToolUse` hook, `rolehop hook pre-tool`, that reads each shell command before it runs, the way a shell would: quotes, escapes, redirections, wrappers, shells, full paths, chains and options. It refuses commands that print or create credentials (including `aws --debug`), anything that reaches into `~/.aws` beyond reading `config`, changes to `~/.aws/config`, endpoint and certificate overrides, sign-ins, `.envrc` approval and changes to its own hooks, and tells the agent why. When part of a command is built at run time, it checks the text instead:
 
 ```text
 rolehop blocked this command: it prints AWS credentials. Use AWS through profiles instead
