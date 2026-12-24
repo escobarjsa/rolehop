@@ -22,6 +22,9 @@ A security review of the whole tool. Every point below is covered by `tests/test
 - Release workflow: lint and tests run in a job without signing permissions, the build backend is pinned with hashes (`build-constraints.txt`), and only commits on `main` are released. The CI summary step no longer expands `${{ }}` inside a script.
 - The test suite cannot reach the network or the real state folder.
 
+### Changed
+- CI tests every Python version (3.11-3.13) on Linux and Python 3.13 on macOS. GitHub repeatedly could not provide three macOS runners at once, so the required check failed for lack of machines rather than code.
+
 ## [1.9.0] - 2026-12-17
 
 ### Added
