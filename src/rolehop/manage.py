@@ -9,12 +9,10 @@ import argparse
 import configparser
 import copy
 import hashlib
-import os
 import re
 import shlex
 import shutil
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -39,19 +37,6 @@ def _confirm(question: str, assume_yes: bool, command: list[str]) -> bool:
     return input(f"{question} {_('[y/N]')} ").strip().lower().startswith(("s", "y"))
 
 
-def _validate(orgs: list[dict]) -> None:
-    """Validate a set of orgs with the same rules as `sync`, without touching orgs.toml."""
-    text = config.toml_dump(orgs)
-    paths.CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".orgs-", suffix=".toml", dir=paths.CONFIG_PATH.parent)
-    try:
-        with os.fdopen(fd, "w") as fh:
-            fh.write(text)
-        config.load_orgs(Path(tmp))
-    finally:
-        os.unlink(tmp)
-
-
 def _precheck_sync(orgs: list[dict], prune_only: list[str] | None = None) -> None:
     """Compute the ~/.aws/config that `sync` would produce, before writing anything, and check that it is valid."""
     current = paths.AWS_CONFIG.read_text() if paths.AWS_CONFIG.exists() else ""
@@ -65,7 +50,7 @@ def _precheck_sync(orgs: list[dict], prune_only: list[str] | None = None) -> Non
 
 def _save(orgs: list[dict], prune_only: list[str] | None = None) -> None:
     """Validate and write orgs.toml only if `sync` can apply it afterwards (never leaves the two files out of sync)."""
-    _validate(orgs)
+    config.validate(orgs)
     _precheck_sync(orgs, prune_only)
     config.write_orgs(orgs)
 
@@ -348,7 +333,7 @@ def cmd_remove(args) -> int:
     ui.echo(_("The following will be removed:"))
     for line in plan:
         ui.echo(f"  {line}")
-    _validate(orgs)
+    config.validate(orgs)
     _precheck_sync(orgs, removed_orgs)
     command = ["rolehop", "remove", *args.targets]
     if args.dry_run:

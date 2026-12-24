@@ -137,13 +137,13 @@ def test_check_does_not_download_or_install(server, monkeypatch, capsys):
     assert calls == [] and "rolehop upgrade" in capsys.readouterr().out
 
 
-def test_without_wheel_falls_back_to_git_tag(server, monkeypatch):
+def test_without_wheel_nothing_is_installed(server, monkeypatch):
     base, calls = server
     monkeypatch.setattr(upgrade, "__version__", "1.3.1")
     monkeypatch.setattr(upgrade, "installer", lambda: "uv")
     publish(base, "v1.4.0", wheel=False, sums=None)
-    assert upgrade.cmd_upgrade(args()) == 0
-    assert calls == [["uv", "tool", "install", "--force", "git+https://github.com/escobarjsa/rolehop@v1.4.0"]]
+    assert upgrade.cmd_upgrade(args()) == 1
+    assert calls == []
 
 
 def test_unknown_installer_prints_command(server, monkeypatch, capsys):

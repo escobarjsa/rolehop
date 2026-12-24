@@ -324,9 +324,24 @@ def toml_dump(orgs: list[dict]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def write_orgs(orgs: list[dict]) -> None:
+def validate(orgs: list[dict]) -> None:
+    """Check orgs with the same rules as `sync` (ConfigError if they fail), without touching orgs.toml."""
+    import os
+    import tempfile
     text = toml_dump(orgs)
-    tomllib.loads(text)  # sanity check: never write broken TOML
+    paths.CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".orgs-", suffix=".toml", dir=paths.CONFIG_PATH.parent)
+    try:
+        with os.fdopen(fd, "w") as fh:
+            fh.write(text)
+        load_orgs(Path(tmp))
+    finally:
+        os.unlink(tmp)
+
+
+def write_orgs(orgs: list[dict]) -> None:
+    validate(orgs)  # never save what `sync` would refuse (the wizard fills orgs from the access portal)
+    text = toml_dump(orgs)
     paths.CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     if paths.CONFIG_PATH.exists():
         backup = files.backup(paths.CONFIG_PATH)

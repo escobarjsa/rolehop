@@ -130,7 +130,7 @@ def login_for_discovery(org: dict) -> bool:
             cmd.append("--use-device-code")
         ui.echo("  " + _("Running: {cmd}", cmd=" ".join(cmd)))
         ui.hint("  " + _("Approve the request in your browser."))
-        rc = subprocess.run(cmd, env=os.environ | {"AWS_CONFIG_FILE": tmp}).returncode
+        rc = subprocess.run(cmd, env=session.aws_env() | {"AWS_CONFIG_FILE": tmp}).returncode
     finally:
         os.unlink(tmp)
     if rc == 0:
@@ -158,6 +158,16 @@ def token_valid(org_name: str) -> bool:
         return False
 
 
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, OverflowError, ValueError):
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 def renew_access_token(org: dict) -> dict:
     """Make the AWS CLI renew an expired access-portal token with its own refresh token.
 
@@ -170,6 +180,10 @@ def renew_access_token(org: dict) -> dict:
     Returns {"renewed": bool, "code": <check code or None>, "error": <detail or None>}.
     """
     from rolehop import awsconfig, config
+    for stale in paths.CLI_CACHE.glob("*.json.rolehop-*"):  # role credentials left by a renewal that was killed halfway
+        pid = stale.name.rsplit("-", 1)[-1]
+        if pid.isdigit() and not _alive(int(pid)):
+            stale.unlink(missing_ok=True)
     sso = [r for r in config.catalog([org]) if r["type"] == "sso"]
     probe = config.probe_profile(org)
     row = next((r for r in sso if r["profile"] == probe), sso[0] if sso else None)  # a chained probe can't renew it

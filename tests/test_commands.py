@@ -101,7 +101,7 @@ def test_login_only_where_needed(sample, monkeypatch, capsys):
     monkeypatch.setattr(cli, "portal_token_ok", lambda org: True)
     monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/bin/aws")
     runs = []
-    monkeypatch.setattr(cli.subprocess, "run", lambda cmd: runs.append(cmd) or completed(0))
+    monkeypatch.setattr(cli.subprocess, "run", lambda cmd, **kw: runs.append(cmd) or completed(0))
     states = iter([{"ok": False, "error": "expired"}, {"ok": True, "account": "111"}])
     monkeypatch.setattr(session, "check_org", lambda org: next(states))
     assert cli_.main(["login"]) == 0
@@ -112,7 +112,7 @@ def test_login_only_where_needed(sample, monkeypatch, capsys):
     assert cli_.main(["login"]) == 0
     assert len(runs) == 1 and "already has a session" in capsys.readouterr().out
 
-    monkeypatch.setattr(cli.subprocess, "run", lambda cmd: completed(1))
+    monkeypatch.setattr(cli.subprocess, "run", lambda cmd, **kw: completed(1))
     assert cli_.main(["login", "--force"]) == 1
     assert "login failed (exit code 1)" in capsys.readouterr().err
 
@@ -769,7 +769,7 @@ def test_login_signs_in_again_when_the_token_cannot_be_renewed(sample, monkeypat
     assert cli_.main(["sync", "--quiet"]) == 0
     monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/bin/aws")
     runs = []
-    monkeypatch.setattr(cli.subprocess, "run", lambda cmd: runs.append(cmd) or completed(0))
+    monkeypatch.setattr(cli.subprocess, "run", lambda cmd, **kw: runs.append(cmd) or completed(0))
     monkeypatch.setattr(session, "check_org", lambda o: {"ok": True, "account": "111"})  # cached role credentials
     monkeypatch.setattr(portal_api, "token_valid", lambda name: False)
     monkeypatch.setattr(portal_api, "renew_access_token", lambda o: {"renewed": False, "code": "expired", "error": None})

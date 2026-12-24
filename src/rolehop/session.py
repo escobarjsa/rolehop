@@ -51,6 +51,13 @@ def write_state(org: str, **values) -> None:
         files.atomic_write(state_file(org), json.dumps(read_state(org) | values))
 
 
+def aws_env() -> dict[str, str]:
+    """Environment for the aws processes rolehop starts: without endpoint overrides, which would receive the SSO token
+    (AWS_ENDPOINT_URL_SSO points GetRoleCredentials, and so the bearer token, at any server)."""
+    import os
+    return {k: v for k, v in os.environ.items() if not k.startswith("AWS_ENDPOINT_URL")}
+
+
 def record_login(org: dict) -> None:
     """Note a successful login. The hook estimates the time left from this alone, without reading orgs.toml."""
     write_state(org["name"], last_login=dt.datetime.now(dt.UTC).isoformat(),
@@ -84,7 +91,7 @@ def check_org(org: dict) -> dict:
     try:
         ui.debug(f"$ aws sts get-caller-identity --profile {prof}")
         p = subprocess.run(["aws", "sts", "get-caller-identity", "--profile", prof, "--output", "json"],
-                           capture_output=True, text=True, timeout=30)
+                           capture_output=True, text=True, timeout=30, env=aws_env())
         ui.debug(f"  exit {p.returncode}")
     except FileNotFoundError:
         res.update(code="aws_missing", error="aws command not found")

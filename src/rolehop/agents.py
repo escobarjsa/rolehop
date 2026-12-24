@@ -10,6 +10,7 @@ Everything is idempotent, backed up and uninstallable.
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import shutil
 import sys
@@ -43,7 +44,11 @@ CLAUDE_DENY = [
     "Bash(claude-aws-run --login *)", "Bash(assume *)", "Bash(granted *)", "Bash(direnv allow *)",
     "Bash(aws * configure export-credentials *)", "Bash(aws * configure get *)", "Bash(aws * sso get-role-credentials *)",
     "Bash(aws * sso login *)", "Bash(rolehop * login *)", "Bash(rolehop run * --login *)", "Bash(rolehop _mark *)",
+    "Bash(aws --debug*)", "Bash(aws * --debug*)",  # --debug logs request headers: the SSO token and credentials
 ]
+# Last line of the rules files rolehop writes: only a file carrying it (or the heading of an older version) is rolehop's.
+RULES_MARKER = "<!-- Managed by rolehop: `rolehop agent uninstall` removes this file. -->"
+LEGACY_RULES_HEADINGS = ("# AWS with rolehop", "# AWS con rolehop", "# AWS con awsorg")
 RECORD = ".rolehop-deny.json"  # next to settings.json: the deny rules rolehop added, so uninstall removes only those
 
 
@@ -153,15 +158,20 @@ class Changes:
         else:
             self.lines.append("✓ " + _("{label}: created {path}", label=label, path=shown))
 
-    def remove(self, path: Path, label: str) -> None:
+    def remove(self, path: Path, label: str, backup: bool = False) -> None:
         if not path.exists():
             return
         self.changed = True
         if self.dry_run:
             self.lines.append(_("[dry-run]") + " " + _("{label}: would remove {path}", label=label, path=ui.short(path)))
             return
+        copy = files.backup(path) if backup else None  # the user may have edited it
         path.unlink()
-        self.lines.append("✓ " + _("{label}: removed {path}", label=label, path=ui.short(path)))
+        if copy is not None:
+            self.lines.append("✓ " + _("{label}: removed {path} (backup: {backup})", label=label, path=ui.short(path),
+                                       backup=copy.name))
+        else:
+            self.lines.append("✓ " + _("{label}: removed {path}", label=label, path=ui.short(path)))
 
 
 def _with_block(current: str, body: str) -> str:
@@ -297,7 +307,7 @@ def install_hooks(agent: Agent, home: Path, ch: Changes) -> None:
     if fmt == "claude":
         _merge_nested_hooks(data, "PostToolUse", "Bash", _hook_cmd("claude"))
         _merge_nested_hooks(data, "PostToolUseFailure", "Bash", _hook_cmd("claude"))
-        _merge_nested_hooks(data, "PreToolUse", "Bash", _hook_cmd("claude", "pre-tool"))
+        _merge_nested_hooks(data, "PreToolUse", "Bash|Monitor", _hook_cmd("claude", "pre-tool"))  # both run commands
         _merge_nested_hooks(data, "CwdChanged", None, f"{shlex.quote(rolehop_command())} hook cwd")
         perms = data.setdefault("permissions", {})
         deny = perms.setdefault("deny", [])
@@ -358,7 +368,8 @@ def install(agent: Agent, home: Path, ch: Changes, with_hooks: bool = True) -> N
                                          "Move it, then run: rolehop agent install {key}",
                                          agent=agent.name, path=ui.short(path), key=agent.key))
             else:
-                ch.write(path, agent.frontmatter + rules_text(), _("{agent} rules", agent=agent.name))
+                ch.write(path, agent.frontmatter + rules_text().rstrip("\n") + f"\n\n{RULES_MARKER}\n",
+                         _("{agent} rules", agent=agent.name))
         else:
             target = path.resolve() if path.is_symlink() else path
             current = target.read_text(encoding="utf-8") if target.exists() else ""
@@ -378,7 +389,7 @@ def uninstall(agent: Agent, home: Path, ch: Changes) -> None:
             if _foreign(path):
                 ch.hint(_("{agent}: kept {path}, which was not written by rolehop", agent=agent.name, path=ui.short(path)))
             else:
-                ch.remove(path, _("{agent} rules", agent=agent.name))
+                ch.remove(path, _("{agent} rules", agent=agent.name), backup=True)
         elif path.exists():
             new = _without_block(path.read_text(encoding="utf-8"))
             if new:
@@ -390,12 +401,18 @@ def uninstall(agent: Agent, home: Path, ch: Changes) -> None:
 
 
 def _foreign(path: Path) -> bool:
-    """A dedicated rules file that exists but was not written by rolehop (or awsorg): it belongs to the user."""
+    """A dedicated rules file that exists but was not written by rolehop (or awsorg): it belongs to the user.
+
+    Mentioning rolehop is not enough: the file must carry the marker, or start like the rules of an older version.
+    """
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
-    return "rolehop" not in text and "awsorg" not in text
+    if RULES_MARKER in text:
+        return False
+    body = re.sub(r"\A---\n.*?\n---\n\s*", "", text, flags=re.S)  # Kiro's front matter
+    return not body.startswith(LEGACY_RULES_HEADINGS)
 
 
 def status(agent: Agent, home: Path) -> dict:
