@@ -21,7 +21,7 @@ uv run rolehop --help
 
 ## Checks
 
-Run these before opening a pull request - CI runs the same checks on Linux and macOS with Python 3.11-3.13:
+Run these before opening a pull request - CI runs the same checks with Python 3.11-3.13 on Linux, and 3.13 on macOS:
 
 ```bash
 uv run --group dev ruff check src tests     # lint
