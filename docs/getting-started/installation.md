@@ -16,13 +16,13 @@ Every [release](https://github.com/escobarjsa/rolehop/releases) attaches a ready
 === "uv (recommended)"
 
     ```bash
-    uv tool install https://github.com/escobarjsa/rolehop/releases/download/v1.10.0/rolehop-1.10.0-py3-none-any.whl
+    uv tool install https://github.com/escobarjsa/rolehop/releases/download/v1.10.1/rolehop-1.10.1-py3-none-any.whl
     ```
 
 === "pipx"
 
     ```bash
-    pipx install https://github.com/escobarjsa/rolehop/releases/download/v1.10.0/rolehop-1.10.0-py3-none-any.whl
+    pipx install https://github.com/escobarjsa/rolehop/releases/download/v1.10.1/rolehop-1.10.1-py3-none-any.whl
     ```
 
 === "From git"
@@ -30,7 +30,7 @@ Every [release](https://github.com/escobarjsa/rolehop/releases) attaches a ready
     ```bash
     uv tool install git+https://github.com/escobarjsa/rolehop
     # or pin a release
-    uv tool install git+https://github.com/escobarjsa/rolehop@v1.10.0
+    uv tool install git+https://github.com/escobarjsa/rolehop@v1.10.1
     ```
 
 !!! warning "rolehop is not on PyPI yet"
@@ -110,7 +110,7 @@ rolehop upgrade             # install it, with the same installer you used
 `rolehop upgrade` reads the latest [GitHub Release](https://github.com/escobarjsa/rolehop/releases), verifies the wheel's SHA-256 and reinstalls from the verified file. Your configuration and profiles are untouched. Versions older than 1.4.0 do not have this command; upgrade them once by hand:
 
 ```bash
-uv tool install --force https://github.com/escobarjsa/rolehop/releases/download/v1.10.0/rolehop-1.10.0-py3-none-any.whl
+uv tool install --force https://github.com/escobarjsa/rolehop/releases/download/v1.10.1/rolehop-1.10.1-py3-none-any.whl
 ```
 
 ## Verify a release
@@ -119,7 +119,7 @@ Every release ships a `SHA256SUMS` file and a signed [build provenance attestati
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing
-gh attestation verify rolehop-1.10.0-py3-none-any.whl --repo escobarjsa/rolehop
+gh attestation verify rolehop-1.10.1-py3-none-any.whl --repo escobarjsa/rolehop
 ```
 
 ## Uninstall

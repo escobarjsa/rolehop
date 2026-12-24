@@ -6,7 +6,7 @@
 
 ```bash
 uv tool uninstall awsorg          # if you installed the old package
-uv tool install https://github.com/escobarjsa/rolehop/releases/download/v1.10.0/rolehop-1.10.0-py3-none-any.whl
+uv tool install https://github.com/escobarjsa/rolehop/releases/download/v1.10.1/rolehop-1.10.1-py3-none-any.whl
 rolehop setup
 ```
 

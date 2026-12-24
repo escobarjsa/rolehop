@@ -3,6 +3,26 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.1] - 2026-12-24
+
+Fixes for everything an independent audit of 1.10.0 found. Each one has tests in `tests/test_security.py`.
+
+### Security
+- `aws --debug` prints every request header, including the SSO access token and role credentials. The command guard now refuses any `aws` command with `--debug`, Claude Code gets deny rules for it, and the agent rules forbid it.
+- Environment variables could still send the SSO token elsewhere: the `aws` processes rolehop starts (session checks, sign-in, token renewal) no longer receive `AWS_ENDPOINT_URL*`, and the guard refuses AWS commands that set `AWS_ENDPOINT_URL*`, `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY`, `AWS_CA_BUNDLE`, `SSL_CERT_FILE`/`SSL_CERT_DIR`, `REQUESTS_CA_BUNDLE` or `CURL_CA_BUNDLE`.
+- The command guard now reads commands like a shell: quotes and escapes are resolved (`\aws`, `a\ws`, `exp""ort-credentials`, `lo''gin`), redirections without spaces (`>file`) are understood, `.exe` names (WSL) are recognized, and it looks through `stdbuf`, `setsid`, `find -exec`, `script -c`, `dash`/`ksh`/`fish`/`busybox sh -c`, here-strings and here-documents fed to a shell, commands piped into a shell, `$VAR` programs, `python -m awscli` and `pipx run`. It follows `cd` and the working directory the agent reports, and catches `~/.aws` globs (`~/.a*/sso`, `~/.aws/credential?`), whole-folder reads (`tar`, `cp -r`, `grep -r ~/.aws`), `$HOME` and `${HOME:-…}` spellings, `rolehop refresh --login` and `aws configure sso`.
+- The guard also covers Claude Code's Monitor tool, which runs shell commands too.
+- Parsing a huge command could take minutes, long enough for the agent to give up on the hook and run the command. Parsing is now linear, and commands over 100,000 characters are only searched as text.
+- `rolehop upgrade` no longer falls back to an unverified install from git when a release has no wheel, and refuses release tags other than `vX.Y.Z`.
+- A rules file (`aws.md`) is rolehop's only if it carries rolehop's marker line or starts like the rules of an older version; mentioning rolehop is not enough. Rules files are backed up before uninstall removes them.
+- Backups are created private, instead of being copied and then restricted.
+- Role credentials left in `~/.aws/cli/cache` by a token renewal that was killed halfway are removed by the next renewal.
+- `orgs.toml` is validated with the same rules as `sync` before every write, so the wizard can no longer save values that `sync` would refuse.
+- CI and release workflows pin the uv version, install from the lockfile (`uv run --locked`), and the release jobs do not use the build cache.
+
+### Fixed
+- The guard no longer blocks legitimate commands that only mention a credential command in quoted text (`git commit -m "…; aws sso login …"`, `gh pr create --body …`) or in a here-document written to a file, nor `ls ~/.aws/sso/cache` or `aws configure get region`.
+
 ## [1.10.0] - 2026-12-23
 
 A security review of the whole tool. Every point below is covered by `tests/test_security.py`; [Security](https://escobarjsa.github.io/rolehop/reference/security/#how-it-is-tested) lists what is tested.

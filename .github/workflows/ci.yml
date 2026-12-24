@@ -28,10 +28,11 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.12.9"
           python-version: ${{ matrix.python }}
-      - run: uv run --group dev ruff check src tests
-      - run: uv run --group dev mypy
-      - run: uv run --group dev pytest --cov=rolehop --cov-report=term-missing
+      - run: uv run --locked --group dev ruff check src tests
+      - run: uv run --locked --group dev mypy
+      - run: uv run --locked --group dev pytest --cov=rolehop --cov-report=term-missing
       - run: uv build --build-constraints build-constraints.txt --require-hashes
 
   docs:
@@ -42,8 +43,9 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.12.9"
           python-version: "3.13"
-      - run: uv run --only-group docs zensical build --clean
+      - run: uv run --locked --only-group docs zensical build --clean
 
   # Single, stable status check for branch protection (independent of the matrix).
   all-checks:

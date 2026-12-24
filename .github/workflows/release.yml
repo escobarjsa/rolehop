@@ -17,6 +17,8 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.12.9"
+          enable-cache: false
           python-version: "3.13"
       - name: Check that the tag matches the package version
         run: |
@@ -25,9 +27,9 @@ jobs:
             echo "::error::Tag ${GITHUB_REF_NAME} does not match pyproject version ${version}"
             exit 1
           fi
-      - run: uv run --group dev ruff check src tests
-      - run: uv run --group dev mypy
-      - run: uv run --group dev pytest
+      - run: uv run --locked --group dev ruff check src tests
+      - run: uv run --locked --group dev mypy
+      - run: uv run --locked --group dev pytest
 
   # Only the pinned build backend runs here, next to the permission to sign provenance.
   build:
@@ -50,6 +52,8 @@ jobs:
           fi
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
+          version: "0.12.9"
+          enable-cache: false
           python-version: "3.13"
       - run: uv build --build-constraints build-constraints.txt --require-hashes
       - name: Write checksums

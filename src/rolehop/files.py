@@ -24,9 +24,15 @@ def backup(path: Path) -> Path:
     The latest ``KEEP_BACKUPS`` stay, and so does the very first one: the file as it was before rolehop changed it.
     """
     copy = path.with_name(f"{path.name}.bak-{_stamp()}")
-    if not copy.exists():  # two changes in the same second: the older content is the one worth keeping
-        shutil.copy2(path, copy)
-        os.chmod(copy, 0o600)  # a backup can hold settings or profiles: never readable by other users
+    try:  # created private (a backup can hold settings or profiles), never made private after the fact
+        fd = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:  # two changes in the same second: the older content is the one worth keeping
+        pass
+    else:
+        with os.fdopen(fd, "wb") as out, path.open("rb") as src:
+            shutil.copyfileobj(src, out)
+        stat_result = path.stat()
+        os.utime(copy, ns=(stat_result.st_atime_ns, stat_result.st_mtime_ns))
     ours = re.compile(re.escape(path.name) + r"\.bak-\d{8}-\d{6}")
     backups = sorted(p for p in path.parent.iterdir() if ours.fullmatch(p.name))
     for old in backups[1:-KEEP_BACKUPS]:

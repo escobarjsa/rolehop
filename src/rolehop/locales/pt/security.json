@@ -1,8 +1,11 @@
 {
   "ROLEHOP_PORTAL_ENDPOINT may only point to this computer (it is meant for tests), so it is ignored and nothing was sent. Unset it.": "ROLEHOP_PORTAL_ENDPOINT só pode apontar para este computador (é para testes), então foi ignorada e nada foi enviado. Remova-a.",
   "ROLEHOP_RELEASES_URL may only point to this computer (it is meant for tests). Unset it.": "ROLEHOP_RELEASES_URL só pode apontar para este computador (é para testes). Remova-a.",
+  "the release has no wheel to verify": "a versão não tem um wheel para verificar",
   "unexpected download address {url}; refusing it": "endereço de download inesperado {url}; recusado",
   "unexpected file in the release: {name}; refusing it": "arquivo inesperado na versão: {name}; recusado",
+  "unexpected release tag {tag}; refusing it": "tag de versão inesperada {tag}; recusada",
   "{agent}: kept {path}, which was not written by rolehop": "{agent}: {path} foi mantido, pois não foi escrito pelo rolehop",
-  "{agent}: {path} exists and was not written by rolehop, so it was left alone. Move it, then run: rolehop agent install {key}": "{agent}: {path} já existe e não foi escrito pelo rolehop, então não foi alterado. Mova-o e depois execute: rolehop agent install {key}"
+  "{agent}: {path} exists and was not written by rolehop, so it was left alone. Move it, then run: rolehop agent install {key}": "{agent}: {path} já existe e não foi escrito pelo rolehop, então não foi alterado. Mova-o e depois execute: rolehop agent install {key}",
+  "{label}: removed {path} (backup: {backup})": "{label}: {path} removido (cópia: {backup})"
 }

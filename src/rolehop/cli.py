@@ -240,7 +240,7 @@ def cmd_login(args) -> int:
         if device:
             cmd.append("--use-device-code")
         ui.echo(_("Running: {cmd}", cmd=" ".join(cmd)))  # → is only for commands the user should run
-        p = subprocess.run(cmd)
+        p = subprocess.run(cmd, env=session.aws_env())
         ui.debug(f"aws sso login exited with {p.returncode}")
         if p.returncode == 0:
             session.record_login(org)

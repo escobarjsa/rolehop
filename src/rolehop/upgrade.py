@@ -62,6 +62,8 @@ def latest_release() -> dict:
         raise VerificationError(_("ROLEHOP_RELEASES_URL may only point to this computer (it is meant for tests). Unset it."))
     data = json.loads(_get(feed or API, accept="application/vnd.github+json"))
     tag = data.get("tag_name") or ""
+    if tag and not re.fullmatch(r"v\d+\.\d+\.\d+", tag):  # it becomes part of a version and a git reference
+        raise VerificationError(_("unexpected release tag {tag}; refusing it", tag=repr(tag)))
     assets = {str(a.get("name", "")): a for a in data.get("assets", [])}
     if any("/" in name or "\\" in name or name.startswith(".") for name in assets):
         raise VerificationError(_("unexpected file in the release: {name}; refusing it",
@@ -171,37 +173,38 @@ def cmd_upgrade(args) -> int:
         return 0
     ui.echo(_("New version available: {latest} (installed: {current}). Release notes: {url}",
               latest=rel["version"], current=__version__, url=rel["url"]))
+    if not rel["wheel"]:  # nothing to verify: never fall back to an unverified install
+        ui.echo("✗ " + _("Not upgrading: {reason}.", reason=_("the release has no wheel to verify")), err=True)
+        ui.fix(_("do not install this release by hand; report it at {url}", url=f"https://github.com/{REPO}/issues"),
+               indent=2, err=True)
+        return 1
     tool = installer()
-    git_source = f"git+https://github.com/{REPO}@{rel['tag']}"
     if args.check or tool is None:
-        source = rel["wheel"] or git_source
+        source = rel["wheel"]
         cmd = upgrade_command(source, tool)
         if cmd is None:
             ui.echo("! " + _("Could not detect the installer (uv or pipx), so the upgrade cannot run automatically."))
             ui.fix(_("run: {cmd}", cmd=f"uv tool install --force {source}"), indent=2)
             return 0 if args.check else 1
         ui.fix(_("run: {cmd}", cmd="rolehop upgrade"), indent=2)
-        ui.hint("    " + _("It installs {name} after verifying its checksum.", name=rel["wheel_name"] or rel["tag"]))
+        ui.hint("    " + _("It installs {name} after verifying its checksum.", name=rel["wheel_name"]))
         return 0
     with tempfile.TemporaryDirectory(prefix="rolehop-upgrade-") as tmp:
-        if rel["wheel"]:
-            try:
-                source = str(download_verified(rel, Path(tmp)))
-            except VerificationError as exc:
-                ui.echo("✗ " + _("Not upgrading: {reason}.", reason=exc), err=True)
-                ui.fix(_("do not install this release by hand; report it at {url}",
-                         url=f"https://github.com/{REPO}/issues"), indent=2, err=True)
-                return 1
-            except (urllib.error.URLError, TimeoutError, OSError) as exc:
-                ui.echo("✗ " + _("Could not download the release: {error}", error=exc), err=True)
-                _retry_hint()
-                return 1
-        else:
-            source = git_source  # no wheel attached: let the installer fetch the tag from GitHub
+        try:
+            source = str(download_verified(rel, Path(tmp)))
+        except VerificationError as exc:
+            ui.echo("✗ " + _("Not upgrading: {reason}.", reason=exc), err=True)
+            ui.fix(_("do not install this release by hand; report it at {url}",
+                     url=f"https://github.com/{REPO}/issues"), indent=2, err=True)
+            return 1
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            ui.echo("✗ " + _("Could not download the release: {error}", error=exc), err=True)
+            _retry_hint()
+            return 1
         cmd = upgrade_command(source, tool)
         if cmd is None:
             ui.echo("✗ " + _("{tool} is not on PATH, so the upgrade cannot run automatically.", tool=tool), err=True)
-            ui.fix(_("run: {cmd}", cmd=f"uv tool install --force {rel['wheel'] or git_source}"), indent=2, err=True)
+            ui.fix(_("run: {cmd}", cmd=f"uv tool install --force {rel['wheel']}"), indent=2, err=True)
             return 1
         ui.echo(_("Running: {cmd}", cmd=" ".join(cmd)))
         rc = subprocess.run(cmd).returncode
