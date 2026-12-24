@@ -51,7 +51,10 @@ CLAUDE_DENY = [
     "Bash(aws iam create-access-key *)", "Bash(aws sts assume-role *)", "Bash(aws sts get-session-token *)",
     "Bash(aws sts get-federation-token *)", "Bash(aws login *)", "Bash(aws configure sso *)",
     "Bash(direnv permit *)", "Bash(direnv grant *)", "Bash(direnv edit *)",
-    "Bash(rolehop agent uninstall *)", "Bash(rolehop uninstall *)", "Bash(rolehop hook *)",
+    "Bash(rolehop agent uninstall *)", "Bash(rolehop uninstall *)", "Bash(rolehop hook *)", "Bash(aws history show*)",
+    # The Edit and Write tools must not switch the guard off either.
+    "Edit(~/.claude/settings.json)", "Edit(~/.claude/settings.local.json)", "Edit(~/.claude/.rolehop-deny.json)",
+    "Edit(~/.codex/hooks.json)",
 ]
 # Rules of older versions that the ones above replace. Removed only when rolehop recorded that it added them.
 SUPERSEDED_DENY = ["Bash(aws configure get *)", "Bash(aws * configure get *)", "Bash(aws --debug*)", "Bash(aws * --debug*)"]
@@ -366,7 +369,9 @@ def uninstall_hooks(agent: Agent, home: Path, ch: Changes) -> None:
         # Only the rules rolehop recorded as added. Without a record (1.9 and older) every rule stays: the user may have
         # written them, and keeping a protection is the safe mistake.
         record = path.with_name(RECORD)
-        ours = set(_load_record(record)) | set(LEGACY_DENY)  # awsorg's rules can only have come from awsorg
+        # The record can be edited by anything running as the user: only rules rolehop ships are ever removed.
+        shipped = set(CLAUDE_DENY) | set(SUPERSEDED_DENY)
+        ours = (set(_load_record(record)) & shipped) | set(LEGACY_DENY)  # awsorg's rules can only have come from awsorg
         data["permissions"]["deny"] = [r for r in data["permissions"]["deny"] if r not in ours]
         if not ch.dry_run:
             _save_record(record, None)

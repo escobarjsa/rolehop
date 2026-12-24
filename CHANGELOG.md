@@ -3,6 +3,25 @@
 All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.3] - 2026-12-24
+
+Fixes for everything an independent audit of 1.10.2 found, including two regressions it introduced. Each one has tests in `tests/test_security.py`.
+
+### Security
+- **Regression in 1.10.2:** a here-document marker search could take quadratic time, so a crafted command kept the guard past the hook timeout, and agents then run the command. Only the here-documents the guard skips are searched now, and commands with more than 4,000 chained parts are checked as text, like long ones.
+- **Regression in 1.10.2:** any `AWS_ENDPOINT_URL*` aimed at this computer was allowed, so a local process could receive the SSO token. Service endpoints are now allowed only with dummy static keys or `--no-sign-request` (LocalStack and similar fakes); `AWS_ENDPOINT_URL_SSO` and `_SSO_OIDC` never are.
+- If the guard itself crashes on a command that mentions AWS or a protected file, the command is refused instead of allowed. Other commands still run, so a bug cannot lock you out of your agent.
+- The text of the words that run as commands is always checked, not only when part of the command is built at run time.
+- More of the shell is understood: zsh's `=aws`, globs in the program name (`/usr/bin/a?s`), `su -c`, `runuser`, `flock`, `script` options, `trap`, `nocorrect`, `repeat`, `rolehop run -- …`, shell options that take a value, `sudo -s`/`-i`, nested `find -exec`, here-documents as input, `cd` before a relative path, and `aws` subcommands after any options.
+- More credential commands are refused: `aws sts assume-root`, `aws iam create-service-specific-credential`, `aws iam create-login-profile` and `aws history show`, which replays logged requests.
+- The guard protects more of itself: shell startup files (`~/.zshrc`, `~/.bashrc`, `$BASH_ENV`, `$CLAUDE_ENV_FILE`), direnv's approvals, rolehop's state and deny record, other agents' rules, and rolehop's own installation (removing, replacing or reinstalling it). Claude Code gets deny rules for editing its settings, rolehop's deny record and Codex's hooks with the Edit tool.
+- Uninstalling removes only deny rules that rolehop ships, even if its record lists others.
+- `orgs.toml` values with invisible or bidirectional characters are rejected. A `start_url` that is not an AWS access portal gets a warning in `rolehop config check`, and `rolehop console` refuses to open it.
+- `rolehop doctor` quotes the path in the `rm` command it suggests, and `rolehop upgrade` no longer suggests an unverified install when the installer is not on the `PATH`.
+
+### Documentation
+- rolehop does not turn on an agent sandbox: not every agent has one, and Claude Code's hides `~/.aws`, which stops the agent's own `aws` commands. The security page explains when to use one.
+
 ## [1.10.2] - 2026-12-24
 
 Fixes for everything an independent audit of 1.10.1 found. Each one has tests in `tests/test_security.py`.

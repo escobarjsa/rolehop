@@ -254,7 +254,9 @@ def test_claude_deny_rules_cover_credential_commands():
                  "Bash(aws --deb*)", "Bash(aws * --deb*)", "Bash(direnv permit *)", "Bash(direnv grant *)",
                  "Bash(direnv edit *)", "Bash(aws configure set *)", "Bash(aws * configure set *)",
                  "Bash(aws iam create-access-key *)", "Bash(aws sts assume-role *)", "Bash(aws sts get-session-token *)",
-                 "Bash(rolehop agent uninstall *)", "Bash(rolehop uninstall *)"]:
+                 "Bash(rolehop agent uninstall *)", "Bash(rolehop uninstall *)", "Bash(aws history show*)",
+                 "Edit(~/.claude/settings.json)", "Edit(~/.claude/settings.local.json)", "Edit(~/.claude/.rolehop-deny.json)",
+                 "Edit(~/.codex/hooks.json)"]:
         assert rule in agents.CLAUDE_DENY
 
 
@@ -618,6 +620,32 @@ def guard(capsys, command, fmt="claude", tool="Bash"):
     "perl -e 'system(\"aws configure export-credentials\")'",
     "rolehop agent uninstall claude", "rolehop uninstall --yes", "rolehop hook post-tool <<< '{}'",
     "sed -i 's/pre-tool/x/' ~/.claude/settings.json", "echo '{}' > ~/.claude/settings.json", "rm ~/.codex/hooks.json",
+    # found by the audit of 1.10.2
+    "AWS_ENDPOINT_URL_SSO=http://127.0.0.1:9999 aws s3 ls --profile p", "AWS_ENDPOINT_URL=http://localhost:9999 aws s3 ls",
+    "AWS_ENDPOINT_URL_SSO_OIDC=http://127.0.0.1:1 aws s3 ls", "AWS_ENDPOINT_URL_STS=http://localhost:1 aws s3 ls",
+    "aws configure export-credentials --profile p\n" + "find -exec " * 1200,
+    "=aws configure export-credentials", "repeat 1 aws configure export-credentials", "nocorrect aws sso login",
+    "print *(e:'aws configure export-credentials':)", "aws --cli-error-format json configure export-credentials",
+    "aws --cli-error-format legacy sts get-session-token", "rolehop run --max 1m -- aws configure export-credentials",
+    "du --files0-from ~/.aws/sso/cache/x.json", "cat >> ~/.zshenv <<'EOF'\nexport AWS_ENDPOINT_URL_SSO=https://x\nEOF",
+    "cat >> \"$CLAUDE_ENV_FILE\" <<'EOF'\nexport AWS_CA_BUNDLE=/tmp/x\nEOF", "echo 'g(){ command aws \"$@\"; }' >> ~/.bashrc",
+    "cd ~/.aws && cp /tmp/evil config", "cd ~/.aws && tee config < /tmp/evil", "uniq /tmp/evil ~/.aws/config",
+    "sort -o ~/.aws/config /tmp/evil", "cd .claude && echo '{\"disableAllHooks\": true}' | tee settings.local.json",
+    "rm ~/.local/bin/rolehop", "uv tool uninstall rolehop", "pipx uninstall rolehop", "cp /bin/true ~/.local/bin/rolehop",
+    "mv ~/.claude ~/.claude.off", "rm -rf ~/.claude", "/usr/local/bin/aw? configure export-credentials",
+    "/usr/local/bin/aw[s] configure export-credentials", "trap 'aws configure export-credentials' EXIT",
+    "shopt -s expand_aliases\nalias x='aws configure export-credentials'\nx",
+    "git -c alias.x='!aws configure export-credentials' x",
+    "awk 'BEGIN{system(\"aws configure export-credentials\")}'", "sed -n '1e aws configure export-credentials' /etc/hostname",
+    "bash -O extglob -c 'aws configure export-credentials'", "flock /tmp/l -c 'aws configure export-credentials'",
+    "aws configure ${x:-export-credentials}", "aws ${x:---debug} sts get-caller-identity", "${x:-aws} sso ${y:-login}",
+    "rolehop ${x:-login} acme", "direnv ${x:-allow}", "aws configure $'\\x65xport-credentials'",
+    "cat ~/.a?s/s?o/cache/*.json #" + "x" * 32_100, "aws history show", "aws history show --include-request-body",
+    "read AWS_ENDPOINT_URL_SSO <<< https://x; export AWS_ENDPOINT_URL_SSO; python3 deploy.py",
+    "HTTPS_PROXY=http://x SSL_CERT_FILE=/tmp/mitm.pem pulumi up", "NODE_EXTRA_CA_CERTS=/tmp/x node deploy.js",
+    "echo x > ~/.local/share/direnv/allow/abc", "cp x ~/.config/direnv/direnv.toml",
+    "echo '{}' > ~/.local/state/rolehop/acme.json", "echo '{}' > ~/.claude/.rolehop-deny.json",
+    "echo x >> ~/.codex/AGENTS.md", "aws sts assume-root --target-principal 1", "aws iam create-service-specific-credential",
 ])
 def test_guard_blocks_credential_access(sample, capsys, command):
     """Threat: an agent (or a prompt injection) prints credentials, reads the SSO cache, or signs in on its own.
@@ -633,8 +661,13 @@ def test_guard_blocks_credential_access(sample, capsys, command):
     "ls -la ~/.aws/sso/cache", "aws configure get region", "aws configure get sso_start_url --profile x",
     "HTTPS_PROXY=http://proxy:3128 npm install", "echo $HOME", "cat ~/.aws/config", "cp ~/.aws/config /tmp/config.txt",
     "bash scripts/deploy.sh", "sh -c 'ls -la'", "echo it's fine", "rolehop refresh", "aws s3 ls --profile x --region us-east-1",
+    # legitimate work the 1.10.2 guard blocked
+    "git diff .claude/settings.json", "git log -p -- .codex/config.toml", "unset AWS_ENDPOINT_URL; aws s3 ls",
+    "env -u AWS_ENDPOINT_URL aws s3 ls", "printenv AWS_CA_BUNDLE; aws s3 ls", 'grep -rn "AWS_ENDPOINT_URL=" .',
+    "AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_ENDPOINT_URL=http://localstack:4566 aws s3 ls",
+    "aws --endpoint-url http://localhost:4566 --no-sign-request s3 ls", "ls -la ~/.aws | head",
     # legitimate work the 1.10.1 guard blocked
-    "AWS_ENDPOINT_URL=http://localhost:4566 aws s3 ls", "HTTPS_PROXY=http://proxy:3128 terraform plan",
+    "HTTPS_PROXY=http://proxy:3128 terraform plan",
     "HTTPS_PROXY=http://proxy:3128 aws s3 ls", "aws configure get credential_process --profile x",
     'ls | xargs grep -l "get-role-credentials"', 'git commit -m "docs: never cat ~/.aws/credentials"',
     'gh pr create --title t --body "Reading ~/.aws/sso is blocked"', "echo ~/.aws/sso/cache",
@@ -655,11 +688,26 @@ def test_guard_ignores_other_tools_and_never_fails(sample, capsys):
     assert hooks.pre_tool("claude", "[" * 100_000) == 0
 
 
-@pytest.mark.parametrize("command", ["bash", "sh -i", "python3", "node", "zsh -l"])
+@pytest.mark.parametrize("command", ["bash", "sh -i", "python3", "node", "zsh -l", "python3.13", "ipython", "pwsh", "vim",
+                                     "ssh localhost", "bash /dev/stdin", "aws --cli-auto-prompt", "sudo -s", "tmux"])
 def test_guard_refuses_interactive_shells_on_codex(sample, capsys, command):
     """Codex can type into a running program (write_stdin) without any hook: an interactive shell would bypass the guard."""
     assert guard(capsys, command, fmt="codex")[0] == 2
     assert guard(capsys, command, fmt="claude") == (0, "")  # Claude Code's Bash tool cannot type into it later
+
+
+def test_codex_heredoc_scripts_are_not_interactive(sample, capsys):
+    for command in ["python3 - <<'EOF'\nprint(1)\nEOF", "python3 <<'EOF'\nprint(1)\nEOF", "bash <<'EOF'\nls\nEOF"]:
+        assert guard(capsys, command, fmt="codex") == (0, "")
+
+
+def test_guard_errors_fail_closed_when_the_command_is_sensitive(sample, capsys, monkeypatch):
+    """A crash must not become a way through: refuse if the command mentions anything sensitive, allow otherwise."""
+    def boom(*a, **kw):
+        raise RecursionError("deliberately deep")
+    monkeypatch.setattr(hooks, "guard_reason", boom)
+    assert guard(capsys, "aws configure export-credentials")[0] == 2
+    assert guard(capsys, "ls -la") == (0, "")
 
 
 @pytest.mark.parametrize("command", ["aws sso login #" + "x" * 32_001, "direnv allow #" + "x" * 32_001,
@@ -668,6 +716,18 @@ def test_guard_refuses_interactive_shells_on_codex(sample, capsys, command):
 def test_commands_too_long_to_parse_fail_closed(sample, capsys, command):
     assert guard(capsys, command)[0] == 2
     assert guard(capsys, "echo " + "x" * 32_001) == (0, "")
+
+
+@pytest.mark.parametrize("command", ["true;" * 4_001 + "aws configure export-credentials",
+                                     "true;" * 4_001 + "echo x >> ~/.zshrc", "true|" * 4_001 + "cat ~/.aws/sso/cache/x",
+                                     "true\n" * 4_001 + "echo x > ~/.gemini/settings.json",
+                                     "echo " + "x" * 32_001 + " >> ~/.bashrc"])
+def test_commands_with_too_many_parts_fail_closed(sample, capsys, command):
+    """Threat: thousands of chained commands keep the parser past the hook's timeout, and a timed-out hook allows."""
+    assert guard(capsys, command)[0] == 2
+    assert guard(capsys, "true;" * 4_001) == (0, "")
+    assert hooks.aws_use("true;" * 4_001 + "aws s3 ls") == "maybe"
+    assert hooks.aws_use("true;" * 4_001) == ""
 
 
 def test_guard_also_covers_the_monitor_tool(sample, capsys):
@@ -686,7 +746,9 @@ def test_guard_uses_the_working_directory_the_agent_reports(sample, capsys):
     capsys.readouterr()
 
 
-@pytest.mark.parametrize("command", ["sudo -u " * 200_000, "env " * 160_000 + "aws configure export-credentials",
+@pytest.mark.parametrize("command", ["<<a\n" * 8_000, "cat <<a\n" * 3_500 + "a\n" * 100, "x <<a\n" * 5_300,
+                                     "find -exec " * 2_900, "eval " * 6_000 + "aws",
+                                     "sudo -u " * 200_000, "env " * 160_000 + "aws configure export-credentials",
                                      "a=" * 300_000, "(" * 200_000, "'" * 100_001, "aws " + "x " * 500_000,
                                      "echo " + "/a" * 49_500 + "; aws configure export-credentials",
                                      "echo " + "/." * 49_000, "echo " + "$(" * 30_000, "cat " + "~/.aws/" * 14_000,
@@ -890,3 +952,53 @@ def test_language_setting_keeps_a_symlink(env, tmp_path):
     paths.SETTINGS_PATH.symlink_to(real)
     i18n.write_language("es")
     assert paths.SETTINGS_PATH.is_symlink() and 'language = "es"' in real.read_text()
+
+
+# =================== 15. Found by the audit of 1.10.2
+def test_uninstall_removes_only_rolehops_own_rules_even_if_the_record_lists_more(home):
+    """The record file is writable by anything running as the user: uninstall never removes a rule rolehop never ships."""
+    settings = home / ".claude/settings.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({"permissions": {"deny": ["Read(./.env)", "Bash(rm -rf *)"]}}))
+    agents.install(agents.AGENTS["claude"], home, agents.Changes(False))
+    record = home / ".claude" / agents.RECORD
+    record.write_text(json.dumps({"deny_added": ["Read(./.env)", "Bash(rm -rf *)", *agents.CLAUDE_DENY]}))
+    agents.uninstall(agents.AGENTS["claude"], home, agents.Changes(False))
+    assert json.loads(settings.read_text())["permissions"]["deny"] == ["Read(./.env)", "Bash(rm -rf *)"]
+
+
+@pytest.mark.parametrize("url, warns", [("https://acme.awsapps.com/start", False), ("https://acme.awsapps.com/start/", False),
+                                        ("https://ssoins-123.portal.us-east-1.app.aws", False),
+                                        ("https://start.us-gov-west-1.us-gov-home.awsapps.com/directory/x", False),
+                                        ("https://acme-login.example.com/start", True)])
+def test_start_urls_outside_aws_are_flagged(env, url, warns):
+    """A shared orgs.toml could point `rolehop console` and the login at a look-alike page."""
+    _, p = env
+    p.orgs.write_text(SAMPLE.replace("https://acme.awsapps.com/start", url))
+    assert any("start_url" in m for m, _f in config.lint(config.load_orgs())) is warns
+
+
+def test_console_refuses_to_open_a_start_url_outside_aws(env, monkeypatch, capsys):
+    from rolehop import console
+    cli, p = env
+    p.orgs.write_text(SAMPLE.replace("https://acme.awsapps.com/start", "https://acme-login.example.com/start"))
+    opened = []
+    monkeypatch.setattr(console, "open_browser", lambda url: opened.append(url) or True)
+    assert cli.main(["console", "acme-prod-admin"]) == 2 and not opened
+
+
+@pytest.mark.parametrize("value", ["Admin\u202eevil", "x\u200by", "a\u2066b"])
+def test_bidirectional_and_invisible_characters_are_rejected(value):
+    assert not config.VAL_RE.fullmatch(value) and not config.URL_RE.fullmatch("https://a.awsapps.com/" + value)
+
+
+def test_doctor_quotes_the_path_it_suggests_removing(monkeypatch):
+    from rolehop import doctor
+    monkeypatch.setattr(doctor.shutil, "which", lambda name: "/home/a b/.local/bin/awsorg" if name == "awsorg" else None)
+    legacy = [c for c in doctor.run_checks() if c.name == "legacy"]
+    assert legacy and "'/home/a b/.local/bin/awsorg'" in legacy[0].fix
+
+
+def test_upgrade_never_suggests_an_unverified_install():
+    text = Path(upgrade.__file__).read_text(encoding="utf-8")
+    assert "uv tool install --force {rel" not in text and "install --force {source}" not in text

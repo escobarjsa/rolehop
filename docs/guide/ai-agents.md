@@ -69,10 +69,12 @@ Bash(aws sso login *)    Bash(aws * sso login *)    Bash(aws login *)    Bash(aw
 Bash(rolehop login *)    Bash(rolehop * login *)    Bash(rolehop run --login *)    Bash(rolehop run * --login *)
 Bash(rolehop _mark *)    Bash(rolehop hook *)    Bash(rolehop agent uninstall *)    Bash(rolehop uninstall *)
 Bash(direnv allow *)     Bash(direnv permit *)    Bash(direnv grant *)    Bash(direnv edit *)
-Bash(assume *)           Bash(granted *)
+Bash(assume *)           Bash(granted *)          Bash(aws history show*)
+Edit(~/.claude/settings.json)   Edit(~/.claude/settings.local.json)
+Edit(~/.claude/.rolehop-deny.json)   Edit(~/.codex/hooks.json)
 ```
 
-It records which rules it added: uninstalling removes only those, and rules you already had stay.
+It records which rules it added: uninstalling removes only those that rolehop ships, and rules you already had stay.
 
 ## The command guard
 
@@ -83,8 +85,8 @@ rolehop blocked this command: it prints AWS credentials. Use AWS through profile
 (AWS_PROFILE=<profile> aws ...). If the user needs this, ask them to run it in their own terminal.
 ```
 
-Ordinary AWS work (`AWS_PROFILE=… aws s3 ls`, `terraform plan`, reading `~/.aws/config`) is never blocked. If the guard fails for any reason, the command runs. See [Security](../reference/security.md#guardrails-for-ai-agents).
+Ordinary AWS work (`AWS_PROFILE=… aws s3 ls`, `terraform plan`, reading `~/.aws/config`) is never blocked. If the guard itself fails, a command that mentions AWS or a protected file is refused and any other command runs. See [Security](../reference/security.md#guardrails-for-ai-agents).
 
 !!! warning "Rules are guidance, not a sandbox"
 
-    Instructions guide well-behaved agents. Protect your machine with each agent's own mechanisms as well - sandboxing and permission rules.
+    Instructions guide well-behaved agents. Protect your machine with each agent's own mechanisms as well - sandboxing and permission rules. rolehop does not turn on a sandbox for you: not every agent has one, and Claude Code's hides `~/.aws`, which stops the agent's own `aws` commands.
