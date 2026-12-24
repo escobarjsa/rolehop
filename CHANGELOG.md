@@ -19,6 +19,9 @@ Fixes for everything an independent audit of 1.10.2 found, including two regress
 - `orgs.toml` values with invisible or bidirectional characters are rejected. A `start_url` that is not an AWS access portal gets a warning in `rolehop config check`, and `rolehop console` refuses to open it.
 - `rolehop doctor` quotes the path in the `rm` command it suggests, and `rolehop upgrade` no longer suggests an unverified install when the installer is not on the `PATH`.
 
+### CI
+- macOS runs in its own job. When GitHub has no macOS runner and cancels it, the required check still passes on the Linux results; a real failure on macOS still blocks.
+
 ### Documentation
 - rolehop does not turn on an agent sandbox: not every agent has one, and Claude Code's hides `~/.aws`, which stops the agent's own `aws` commands. The security page explains when to use one.
 
